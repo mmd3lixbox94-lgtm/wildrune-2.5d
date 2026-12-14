@@ -130,3 +130,49 @@ function cry(line, stage, faint = false) {
   }
   play(notes);
 }
+
+// Music: an endless jazzy hip hop beat, made up as it plays. Swung drums, electric piano, bass and a free-roaming horn.
+const CHORDS = [[38, 60, 64, 65, 69], [43, 59, 64, 65, 69], [36, 59, 62, 64, 67], [45, 60, 62, 64, 67], [41, 57, 60, 64, 67], [40, 59, 62, 67, 71], [38, 60, 64, 65, 72], [43, 59, 63, 65, 68]]; // bass, then piano (MIDI notes)
+const HORN = [62, 64, 65, 67, 69, 71, 72, 74, 76, 77, 79]; // D dorian fits every chord above
+let band = null, beat = 0, nextBeat = 0, hornAt = 5;
+
+function tone(type, midi, t, secs, vol, cut, slideTo = midi) {
+  const hz = m => 440 * 2 ** ((m - 69) / 12), o = audio.createOscillator(), f = audio.createBiquadFilter(), g = audio.createGain();
+  o.type = type; o.frequency.setValueAtTime(hz(midi), t); o.frequency.exponentialRampToValueAtTime(hz(slideTo), t + Math.min(.12, secs));
+  f.frequency.value = cut;
+  g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(vol, t + .012); g.gain.exponentialRampToValueAtTime(.001, t + secs);
+  o.connect(f).connect(g).connect(band); o.start(t); o.stop(t + secs);
+}
+function brush(t, secs, vol, type, cut) {
+  const s = audio.createBufferSource(), f = audio.createBiquadFilter(), g = audio.createGain();
+  s.buffer = hiss; f.type = type; f.frequency.value = cut;
+  g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(.001, t + secs);
+  s.connect(f).connect(g).connect(band); s.start(t, Math.random() * .5); s.stop(t + secs);
+}
+
+// Plays sixteenth note `n` at time t. upbeat = the title, opening and Professor scenes.
+function groove(n, t, upbeat) {
+  const s = n % 16, chord = CHORDS[(n >> 4) % CHORDS.length], chance = p => Math.random() < p;
+  if ((upbeat ? [0, 3, 8, 10] : [0, 7, 10]).includes(s)) tone('sine', 50, t, .22, .9, 900, 28);
+  if (s === 4 || s === 12) brush(t, .16, .4, 'bandpass', 1900);
+  else if (chance(.06)) brush(t, .05, .12, 'bandpass', 1900);
+  if (s % 2 === 0 || chance(upbeat ? .5 : .2)) brush(t, s === 14 ? .14 : .04, s % 4 ? .1 : .16, 'highpass', 7000);
+  if (s === 0 || s === 6 || s === 10 || (s === 14 && chance(.6))) tone('triangle', chord[0] + (s === 10 ? 7 : s === 14 ? 12 : 0), t, .34, .5, 500);
+  if (s === 0 || s === (upbeat ? 6 : 7) || (upbeat && s === 11)) for (const m of chord.slice(1)) tone('triangle', m, t + Math.random() * .015, s ? .4 : 1.3, .12, 1500);
+  if (n >= 32 && s % 2 === 0 && n % 64 < 40 && chance(upbeat ? .5 : .4)) {
+    hornAt = Math.max(0, Math.min(HORN.length - 1, hornAt + Math.floor(Math.random() * 7) - 3));
+    tone('sawtooth', HORN[hornAt] - 1, t, .18 + Math.random() * .4, .1, 1300, HORN[hornAt]);
+  }
+}
+
+function playMusic() {
+  if (!audio || document.hidden) return;
+  if (!band) { band = audio.createGain(); band.gain.value = .4; band.connect(master); }
+  if (nextBeat < audio.currentTime) nextBeat = audio.currentTime + .05; // first run, or back from a hidden tab
+  while (nextBeat < audio.currentTime + .25) {
+    const upbeat = view !== drawWorld && view !== drawBattle, step = 15 / (upbeat ? 104 : 86);
+    groove(beat, nextBeat, upbeat);
+    nextBeat += step * (beat++ % 2 ? .84 : 1.16); // swing
+  }
+}
+setInterval(() => { try { playMusic(); } catch { /* music must never stop the game */ } }, 60);
