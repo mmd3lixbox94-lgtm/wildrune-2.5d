@@ -1,6 +1,6 @@
 // All Wildrune artwork, painted in code. Only the names in this destructuring are global.
 const { makeCanvas, drawText, textWidth, drawWindow, monSprite, silhouette, personSprite, PLAYER_LOOK, drawGround, drawObject,
-  drawGrassFront, drawBuilding, drawBattleBack, drawRune, PAINT } = (() => {
+  drawGrassFront, drawBuilding, drawBattleBack, drawRune, drawFeature, drawAmbient, PAINT } = (() => {
 
 const makeCanvas = (w, h) => Object.assign(document.createElement('canvas'), { width: w, height: h });
 const cache = {};
@@ -225,14 +225,13 @@ const MONSTERS = {
       () => { add(COAT, cv(27, 38, 13, 37, 43, 11, 46, 47, 10)); mark(SOOT, pg(34, 28, 37, 43, 41, 30), pg(42, 32, 43, 46, 48, 36), pg(49, 36, 48, 48, 54, 42)); },
       () => [[27, 25], [49, 50]].forEach(([x, f]) => { add(COAT, cv(x, 45, 7.5, f, 58, 5)); mark(SOOT, el(f, 61, 12, 10)); if (!b) claws(62, f - 5, f - 1, f + 3); }),
       () => {
-        mane(23, 28, 15, 13, 13, 0, 360);
-        add('#f0e0c8', cv(13, 14, 2.6, 6, 10, 2.4, 4, 4, 1.6, 8, 1, .6)); add('#f0e0c8', cv(26, 13, 3, 34, 11, 2.8, 37, 5, 2, 33, 1, .6));
-        add(COAT, pg(11, 18, 11, 5, 19, 13)); add(COAT, pg(22, 12, 29, 5, 30, 20)); mark(SOOT, el(29, 5, 7));
+        mane(23, 29, 15, 13, 9, 62, 298);
+        add(COAT, pg(9, 21, 0, 15, 14, 14)); add(COAT, pg(27, 14, 42, 13, 31, 23)); mark(SOOT, el(42, 13, 8));
+        add('#f0e0c8', cv(14, 15, 3, 9, 9, 2.6, 10, 2, .8)); add('#f0e0c8', cv(25, 15, 3.6, 33, 9, 3, 33, 2, .8));
         add(COAT, el(20, 23, 11.5, 10), pg(10, 23, 5, 33, 14, 33), pg(30, 22, 38, 34, 25, 34));
         mark(SOOT, pg(14, 13, 19, 23, 24, 13));
         if (b) return;
         belly(CREAM, el(15, 30, 8, 5), pg(11, 27, 5, 33, 14, 35), pg(31, 26, 38, 34, 25, 36));
-        flame(19, 18, 10);
         fierce(20, 20, '#f8e040'); fierce(7, 20, '#f8e040', true);
         add(SOOT, el(14, 26, 2.6, 1.8)); add('#802838', el(15, 31.5, 5, 2.6)); px(WHITE, 11, 30, 11, 31, 18, 30, 18, 31, 18, 32);
       }),
@@ -428,6 +427,7 @@ const MONSTERS = {
     b => {
       add(CRAG, pg(20, 48, 30, 48, 30, 61, 16, 61)); add(CRAG, pg(35, 48, 45, 48, 49, 61, 35, 61));
       fan(GEM, 33, 22, -30, 50, 3, 18, 4);
+      add(ROCK, cv(20, 28, 5, b ? 10 : 13, 36, 4.5)); add(ROCK, cv(45, 28, 5, 54, b ? 32 : 37, 4.5));
       if (b) add(CRAG, pg(44, 32, 54, 22, 62, 27, 62, 37, 54, 42, 46, 40));
       add(ROCK, pg(23, 17, 41, 17, 48, 27, 48, 42, 42, 52, 24, 52, 17, 42, 17, 27)); seam(42, 19, 39, 26, 44, 31); seam(24, 51, 27, 46, 24, 42);
       if (b) { mark(LICHEN, el(30, 19, 10, 4)); seam(28, 28, 33, 34, 30, 42); add(CRAG, pg(2, 34, 12, 28, 19, 33, 20, 43, 12, 49, 3, 45)); return; }
@@ -556,7 +556,8 @@ function personSprite(look, dir, step) {
       stamp(0, 0, [...head, ...BODY[d], ...legs], tones);
       if (look.long) stamp(0, 8, LONG[d], tones);
       if (dir === 'up') return;
-      if (look.beard) stamp(0, 9, side ? ['...hhshhh', '....hhhhH'] : ['...hhhsssshHH', '.....hhhhhH'], tones);
+      if (look.glasses) stamp(0, 11, side ? ['.....wrw', '.....wrw', '.....kr'] : ['.....wwrrww', '......wrrw', '......krrk', '......krrk'], { ...tones, r: '#d04858' }); // the Professor's shirt and tie
+      if (look.beard) stamp(0, 9, side ? ['...hhshhh', '....hhhhH'] : ['...hssssssssH', '....hhhhhhHH'], tones);
       if (look.glasses) stamp(0, 7, side ? ['..GeGkkkk', '..kkk'] : ['...kGeGkkGeGk', '....kkk..kkk'], { ...tones, G: '#c8e8f8' });
     }, dir === 'right');
   });
@@ -571,13 +572,13 @@ const noise = (x, y) => { // smooth, repeats every 128px
 };
 const ease = v => v * v * (3 - 2 * v);
 const WOBBLE = [0, 0, .3, .9, 1.6, 2.2, 2.2, 1.6, .8, .5, .9, 1.4, 1.4, .9, .4, 0]; // repeats every 16px, so it lines up between tiles
-const KIN = { p: 'pDC', '#': '#C', C: '#C', B: 'BD', D: 'BD' }; // tiles that join without an edge
+const KIN = { p: 'pDC', '#': '#C', C: '#C', B: 'BD', D: 'BD', '~': '~iR', i: '~iR', R: '~iR' }; // tiles that join without an edge
 const TALL = 'BD#CWst'; // tiles that throw a shadow on the ground beside them
 const dim = (...masks) => where(masks, i => { if (ink[i]) ink[i] = solid(hex(mix(ink[i][tone[i]], [24, 24, 80], .27))); }); // cast shadow
 const each = fn => { for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) { const c = fn(x, y); if (c) px(c, x, y); } };
-const blade = (x, y) => {
-  px('#2c7c48', x + 2, y + 4, x + 2, y + 5, x + 2, y + 6, x + 1, y + 6, x - 1, y + 6, x, y + 6); px('#4cb050', x, y + 2, x, y + 3, x, y + 4, x, y + 5, x + 1, y + 2, x + 1, y + 3, x + 1, y + 4, x + 1, y + 5, x + 2, y + 3, x - 1, y + 5);
-  px('#b4f080', x, y, x, y + 1, x - 1, y + 3, x - 1, y + 4); px('#7cd45c', x + 1, y + 1, x + 2, y + 2);
+const blade = (x, y, lean = 0) => {
+  px('#2c7c48', x + 2, y + 4, x + 2, y + 5, x + 2, y + 6, x + 1, y + 6, x - 1, y + 6, x, y + 6); px('#4cb050', x + lean, y + 2, x, y + 3, x, y + 4, x, y + 5, x + 1 + lean, y + 2, x + 1, y + 3, x + 1, y + 4, x + 1, y + 5, x + 2, y + 3, x - 1, y + 5);
+  px('#b4f080', x + lean, y, x + lean, y + 1, x - 1, y + 3, x - 1, y + 4); px('#7cd45c', x + 1 + lean, y + 1, x + 2 + lean, y + 2);
 };
 const flower = (x, y, c, sway = 0) => { px('#3c9444', x, y + 2, x + 1, y + 3); px(c, x - 1 + sway, y, x + 1 + sway, y, x + sway, y - 1, x + sway, y + 1); px('#f8b030', x + sway, y); };
 
@@ -640,7 +641,7 @@ const TERRAIN = {
     each((x, y) => { const d = t.edge(x, y) - WOBBLE[x + y & 15]; return d > 2 ? '#3c9450' : 0; });
     for (let y = -6; y < 18; y += 4) for (let x = -2; x < 18; x += 4) { // tufts sit on a shared lattice, so they cross tile borders
       const a = x + (y >> 2 & 1) * 2 + (hash(x + 16 & 15, y + 32 & 15) & 1), [m, n] = [a + 1, y + 5];
-      if (t.edge(m, n) > 1.5 + hash(x + 16 & 15, y + 48 & 15) % 4) blade(a, y);
+      if (t.edge(m, n) > 1.5 + hash(x + 16 & 15, y + 48 & 15) % 4) blade(a, y, t.f);
     }
   },
   '#': t => {
@@ -681,16 +682,29 @@ const TERRAIN = {
   },
   r: () => { add('#b84450', pg(0, 2, 16, 2, 16, 15, 0, 15)); flat('#f0b078', pg(3, 5, 13, 5, 13, 12, 3, 12)); flat('#d86868', pg(4, 6, 12, 6, 12, 11, 4, 11)); },
 };
-const tileAtMap = (theme, x, y) => MAPS[theme]?.rows[y]?.[x];
+TERRAIN.i = TERRAIN.R = TERRAIN['~'];
+const FEATURE_SIZE = { fountain: 3, well: 2 };
+// a fountain or well stands on whatever lies to its left
+const tileAtMap = (theme, x, y) => {
+  const ch = MAPS[theme]?.rows[y]?.[x], feature = ch === 'B' && MAPS[theme].features?.find(a => x >= a.x && y >= a.y && x < a.x + FEATURE_SIZE[a.type] && y < a.y + FEATURE_SIZE[a.type]);
+  return feature ? MAPS[theme].rows[feature.y + 1][feature.x - 1] ?? '.' : ch;
+};
+// wind rolls over the map in slow waves: -1, 0 or 1 pixel
+const wind = (x, y, tick) => Math.round(Math.sin(tick / 34 - x * .55 - y * .3) * .95);
+const GROUND_SHADOW = { T: [8, 12, 8, 4], o: [8.5, 13, 7.5, 3], S: [9, 14, 5, 1.6], F: [8, 15, 20, 2], b: [8.5, 13.5, 7.5, 2.6], L: [9, 14, 5, 1.8], n: [8, 14, 12, 2], k: [9, 13.5, 8, 2.6], l: [8, 13.5, 9, 2.4], y: [9.5, 13.5, 7, 2.6], c: [8.5, 13.5, 7, 2.4], m: [8, 14, 5, 1.4], g: [8, 14, 6, 1.6] };
 function drawGround(ctx, ch, px0, py0, tick, theme) {
-  const x = px0 / 16, y = py0 / 16, at = (a, b) => tileAtMap(theme, x + a, y + b) ?? ch, kin = KIN[ch] || ch, h = hash(x, y);
+  const x = px0 / 16, y = py0 / 16;
+  if (ch === 'B') ch = tileAtMap(theme, x, y) ?? ch;
+  const at = (a, b) => tileAtMap(theme, x + a, y + b) ?? ch, kin = KIN[ch] || ch, h = hash(x, y);
   let mask8 = 0, cast = 0;
   [[-1, -1], [0, -1], [1, -1], [-1, 0], [1, 0], [-1, 1], [0, 1], [1, 1]].forEach(([a, b], i) => { if (kin.includes(at(a, b))) mask8 |= 1 << i; });
   if (!TALL.includes(ch)) [[0, -1], [-1, 0], [-1, -1]].forEach(([a, b], i) => { if (TALL.includes(at(a, b))) cast |= 1 << i; });
-  const f = ch === '~' ? (tick / 9 | 0) & 15 : ch === ',' ? (tick / 30 | 0) & 1 : 0;
-  ctx.drawImage(cached(`ground${ch}${theme}${x & 7},${y & 7},${h % 97},${mask8},${cast},${f}`, () => paint(16, 16, () => {
+  const wet = '~iR'.includes(ch), f = wet ? (tick / 9 | 0) & 15 : ch === ',' || ch === 'w' ? wind(x, y, tick) : 0;
+  // inside a patch of water or tall grass the position does not show, so those tiles can share pictures
+  const [kx, ky] = (wet || ch === 'w') && mask8 === 255 ? [0, 0] : [x & 7, y & 7], kh = wet || ch === 'w' ? h % 5 : h % 97;
+  ctx.drawImage(cached(`ground${wet ? '~' : ch}${theme}${kx},${ky},${kh},${mask8},${cast},${f}`, () => paint(16, 16, () => {
     const same = (a, b) => mask8 >> [[0, 1, 2], [3, 8, 4], [5, 6, 7]][b + 1][a + 1] & 1;
-    const t = { x: x & 7, y: y & 7, h: hash(h % 97, 5), f, theme, same, edge: (u, v, sidesOnly) => { // distance to the nearest different neighbour, with rounded corners
+    const t = { x: kx, y: ky, h: hash(kh, 5), f, theme, same, edge: (u, v, sidesOnly) => { // distance to the nearest different neighbour, with rounded corners
       const west = same(-1, 0) ? 99 : u + 1, east = same(1, 0) ? 99 : 16 - u, north = same(0, -1) || sidesOnly ? 99 : v + 1, south = same(0, 1) || sidesOnly ? 99 : 16 - v;
       const a = Math.min(west, east), b = Math.min(north, south), R = 12;
       let d = a < R && b < R ? R - Math.hypot(R - a, R - b) : Math.min(a, b);
@@ -699,7 +713,7 @@ function drawGround(ctx, ch, px0, py0, tick, theme) {
     } };
     ground(t);
     TERRAIN[ch]?.(t);
-    if (ch === 'T') dim(el(8, 12, 8, 4)); if (ch === 'o') dim(el(8.5, 13, 7.5, 3)); if (ch === 'S') dim(el(9, 14, 5, 1.6)); if (ch === 'F') dim(mask((a, b) => b > 13));
+    if (GROUND_SHADOW[ch]) dim(el(...GROUND_SHADOW[ch]));
     if (cast) dim(mask((a, b) => cast & 1 && b < 4 || cast & 2 && a < 4 && (cast & 4 || b > 3 - a)));
   })), px0, py0);
 }
@@ -714,7 +728,77 @@ function tree(v) {
   leaves.forEach(([x, y, rx, ry], i) => { const a = x + (i * 5 + s) % 3 - 1 + w * (x < 11 ? -.5 : .5); mark(hex(mix(rgb(dark), [16, 24, 64], .28)), el(a + .6, y + 1.4, rx, ry)); mark(mid, el(a, y, rx, ry)); if (i < 5) { mark(light, el(a - .6, y - .8, rx * .6, ry * .5)); } });
   glow();
 }
+const leafy = ([dark, mid, light], leaves) => {
+  leaves.forEach(([x, y, r]) => { mark(hex(mix(rgb(dark), [16, 24, 64], .28)), el(x + .5, y + 1.3, r, r * .7)); mark(mid, el(x, y, r, r * .7)); mark(light, el(x - .5, y - .7, r * .55, r * .35)); });
+  glow();
+};
 const OBJECTS = {
+  b: t => {
+    add(GREENS[t.h % 3][0], el(8, 16.5, 5.6, 6), el(4.2, 18.8, 3.8, 4), el(11.8, 18.8, 3.8, 4)); leafy(GREENS[t.h % 3], [[7, 13, 3.2], [11, 15.5, 3], [4, 17.5, 2.8], [8, 18, 3.2], [12, 20, 2.4], [5, 21, 2.2]]);
+    const dots = [[4, 16], [9, 13], [12, 17], [7, 19], [11, 21], [3, 20]], c = [null, ['#e84858', '#ffb0a8'], ['#f8a8d0', '#fff0f8'], ['#5868d0', '#b0c0ff'], ['#f8f4e8', '#f8d860']][t.h % 5];
+    if (c) dots.forEach(([x, y]) => { px(c[0], x, y, x + 1, y, x, y + 1, x + 1, y + 1); px(c[1], x, y); });
+  },
+  L: t => {
+    const iron = '#505878'; add(iron, pg(7, 8, 10, 8, 10, 21, 12, 24, 5, 24, 7, 21)); line('#8890b0', 8, 9, 8, 20);
+    add(iron, pg(8, 0, 13, 3, 13, 9, 11, 11, 6, 11, 4, 9, 4, 3)); box('#fcd870', 6, 4, 6, 5); box('#fffce0', 7, 4, 3, 4); line(iron, 9, 4, 9, 8); px('#8890b0', 8, 1, 7, 2);
+    if (t.h % 3 === 0) { line(iron, 10, 12, 14, 12); add('#58a850', el(13, 15, 2.4, 2)); px('#f07090', 12, 14, 14, 15); px('#f8d860', 13, 15); }
+  },
+  n: t => {
+    const x = t.w ? 0 : 1, w = 16 - x - (t.e ? 0 : 1), [wood, lit] = [['#b87848', '#e0a870'], ['#a88058', '#d8b488']][t.h % 2];
+    [2, 12].forEach(a => box('#404860', a, 20, 2, 4));
+    [[10, 2], [13, 2]].forEach(([y, h]) => { box('#583c3c', x, y - 1, w, h + 2); box(wood, x, y, w, h); line(lit, x, y, x + w - 1, y); });
+    box('#583c3c', x, 16, w, 5); box(wood, x, 17, w, 3); line(lit, x, 17, x + w - 1, 17); line('#8c5840', x, 19, x + w - 1, 19);
+    if (!t.w) box('#404860', 0, 12, 2, 9); if (!t.e) box('#404860', 14, 12, 2, 9);
+  },
+  k: t => {
+    const barrel = (x, y) => { add('#b47848', pg(x + 1, y, x + 9, y, x + 10, y + 4, x + 10, y + 8, x + 9, y + 12, x + 1, y + 12, x, y + 8, x, y + 4)); [x + 3, x + 6].forEach(a => seam(a, y + 1, a, y + 11)); [y + 3, y + 8].forEach(b => line('#707890', x + 1, b, x + 8, b)); line('#dca870', x + 2, y + 1, x + 7, y + 1); };
+    const crate = (x, y, w) => { add('#c89058', pg(x, y, x + w, y, x + w, y + w, x, y + w)); line('#8c5c40', x + 1, y + 1, x + w - 2, y + w - 2); line('#8c5c40', x + w - 2, y + 1, x + 1, y + w - 2); line('#ecc088', x + 1, y + 1, x + w - 2, y + 1); line('#ecc088', x + 1, y + 1, x + 1, y + w - 2); line('#a06c48', x + 1, y + w - 2, x + w - 2, y + w - 2); };
+    [() => { barrel(0, 10); barrel(7, 12); }, () => { crate(1, 10, 14);}, () => { crate(1, 12, 12); crate(4, 2, 10); }, () => { crate(0, 13, 11); barrel(6, 8); }][t.h % 4]();
+  },
+  l: t => {
+    const bark = '#94684c', moss = '#78b050';
+    if (!t.w && !t.e && t.h % 2) { // stump
+      add(bark, pg(3, 13, 13, 13, 13, 20, 16, 24, 0, 24, 3, 20)); seam(5, 17, 5, 22); seam(10, 18, 11, 22); add('#e0b480', el(8, 13, 5.4, 2.8)); line('#b07c54', 6, 13, 9, 12); line('#b07c54', 9, 14, 11, 13); mark(moss, el(4, 12, 2.6)); px(moss, 4, 18, 4, 19, 3, 17); return;
+    }
+    const x = t.w ? -4 : 1, e = t.e ? 20 : 15; // long logs join their neighbours
+    add(bark, pg(x, 14, x + 2, 12, e - 1, 12, e, 14, e, 21, e - 1, 23, x + 2, 23, x, 21)); mark(moss, mask((a, b) => b < 15 + WOBBLE[a + t.h & 15]));
+    const run = (to, from) => { for (let y = 12; y < 23; y++) { ink[y * 16 + to] = ink[y * 16 + from]; tone[y * 16 + to] = tone[y * 16 + from]; } };
+    if (t.w) run(0, 1); if (t.e) run(15, 14);
+    seam(5, 18, 9, 18); seam(8, 20, 13, 20);
+    if (!t.w) { add('#e0b480', el(3, 17.5, 2.6, 5)); line('#b07c54', 3, 15, 3, 19); }
+    if (t.h % 3 === 0) { px('#e86050', 11, 11, 12, 11, 10, 12, 11, 12, 12, 12, 13, 12); px('#fff0e0', 11, 13, 12, 13, 11, 11); }
+  },
+  y: t => {
+    if (t.theme === 'cave') { const s = t.h % 3; add('#8c7c98', pg(8 - s, 1 + s * 2, 12, 14, 15, 23, 1, 23, 4, 13)); seam(9, 10, 10, 16, 8, 21); seam(5, 17, 6, 21); if (s) add('#8c7c98', pg(13, 14, 16, 24, 10, 24)); return; }
+    add('#a8a4ac', [pg(4, 3, 11, 1, 14, 8, 15, 23, 1, 23, 2, 9), pg(2, 8, 8, 4, 13, 6, 14, 23, 1, 23), pg(5, 1, 12, 4, 13, 23, 3, 23, 2, 12)][t.h % 3]);
+    seam(10, 18, 12, 14); mark('#84b058', mask((a, b) => b < 7 + WOBBLE[a * 2 & 15]), el(4, 22, 4, 2.4));
+    if (t.h % 2) line('#60707c', 7, 10, 7, 17, 5, 15, 7, 12, 9, 14); else seam(6, 12, 8, 15);
+  },
+  c: t => {
+    const [c, lit] = [['#48d0c8', '#c8fff4'], ['#a078f0', '#e8d8ff'], ['#58a0f8', '#d8f0ff']][t.h % 3];
+    add('#685c78', pg(1, 20, 5, 18, 12, 18, 15, 21, 13, 24, 3, 24));
+    add(c, pg(0, 12, 3, 9, 7, 14, 7, 21, 3, 21)); add(c, pg(13, 7, 16, 11, 14, 21, 9, 21, 9, 12)); add(c, pg(8, 0, 13, 6, 11, 22, 5, 22, 4, 6));
+    line(lit, 7, 4, 6, 8, 7, 15); px(lit, 3, 12, 13, 10, 13, 11, 3, 13);
+  },
+  i: t => {
+    const pad = (x, y, r) => { flat('#2c7850', el(x, y + 1, r, r * .6)); flat('#50b058', el(x, y, r, r * .6)); flat('#88d868', el(x - 1, y - .6, r * .55, r * .25)); line('#2c7850', x, y, x + r - 1, y - 1); };
+    pad(7, 16, 5.6); if (t.h % 2) pad(13, 21, 2.4);
+    if (t.h % 3 === 0) { px('#f090c0', 5, 14, 9, 14, 6, 13, 8, 13, 7, 15); px('#ffd8ec', 7, 12, 7, 13, 6, 14, 8, 14); px('#f8d860', 7, 14); }
+  },
+  R: t => {
+    flat('#c8ecfc', el(8, 22, 7, 1.4)); flat('#70c4f0', el(8, 22, 5, .8));
+    [[3, 9], [6, 4], [9, 7], [12, 3], [14, 11]].forEach(([x, y], i) => { const lean = (t.h >> i) % 3 - 1; line('#34804c', x + 1, 22, x + 1 + lean, y + 2); line('#68b858', x, 22, x + lean, y); if ((i + t.h) % 2) { box('#6c4438', x + lean, y, 2, 5); px('#a87050', x + lean, y, x + lean, y + 1); } });
+  },
+  m: t => {
+    const cave = t.theme === 'cave', [cap, spot] = cave ? [['#48c8d0', '#d0fff8'], ['#9080f0', '#e8e0ff']][t.h % 2] : [['#e05848', '#fff0e0'], ['#d89850', '#f8dca8'], ['#c878b8', '#fce0f4']][t.h % 3];
+    const one = (x, y, r) => { box('#5c4450', x - 1, y, 4, 5); box(cave ? '#c0e8e8' : '#f8ecd8', x, y, 2, 4); add(cap, el(x + .5, y - .5, r, r * .7)); px(spot, x, y - 2, x + 2, y - 1, x - 1, y - 1); };
+    one(4, 18, 2.8); one(10, 16, 3.6); if (t.h % 2) one(7, 20, 2.4);
+  },
+  g: t => {
+    const c = ['#3c9850', '#48a44c', '#348c58'][t.h % 3];
+    [[-6, 14], [-3, 11], [0, 10], [4, 11], [6, 15]].forEach(([dx, y], i) => { line(hex(ramp(c)[2]), 9, 23, 9 + dx * .7, (y + 23) / 2 + 1, 9 + dx, y + 2); line(i % 2 ? '#8cdc68' : c, 8, 23, 8 + dx * .7, (y + 23) / 2, 8 + dx, y); for (let k = 0; k < 3; k++) px('#8cdc68', Math.round(8 + dx * (.4 + k * .2)) - 1, Math.round(23 - (23 - y) * (.45 + k * .2))); });
+    const p = ['#f8f0f8', '#f8d850', '#b090f0', '#f08090'][t.h % 4]; if (t.h % 3) { flower(3, 15, p); flower(13, 17, p); }
+  },
   o: () => { add('#b0a4a0', pg(5, 9, 11, 9, 15, 14, 15, 20, 12, 23, 3, 23, 0, 20, 0, 14)); seam(10, 10, 9, 14, 12, 16); seam(4, 22, 5, 19); mark('#88a868', el(5, 10, 4, 1.6)); },
   F: t => {
     const rail = (x, w) => [12, 17].forEach(y => { box('#6c4c44', x, y - 1, w, 4); box('#fcf4e0', x, y, w, 1); box('#dcc0a0', x, y + 1, w, 1); });
@@ -737,12 +821,22 @@ const OBJECTS = {
     if (t.h % 4 === 2) { add('#58a860', el(8, 5, 4.4, 3.6)); add('#c86850', pg(5, 8, 12, 8, 11, 13, 6, 13)); } // pot plant
   },
 };
-function drawObject(ctx, ch, x, y, theme) {
-  const tx = x / 16, ty = y / 16, h = hash(tx, ty);
-  if (ch === 'T') { const v = h % 12; ctx.drawImage(cached('tree' + v, () => paint(24, 24, () => tree(v), v > 7)), x - 4 + (h >> 4) % 3 - 1, y - 8); return; }
-  if (!OBJECTS[ch]) return;
-  const t = { theme, h: h % 41, w: tileAtMap(theme, tx - 1, ty) === ch, e: tileAtMap(theme, tx + 1, ty) === ch };
-  ctx.drawImage(cached(`object${ch}${theme}${t.h}${t.w}${t.e}`, () => paint(16, 24, () => OBJECTS[ch](t))), x, y - 8);
+const SWAY = { T: 13, b: 15, g: 19, R: 18 }; // rows of the 24 that lean with the wind
+const halo = r => cached('halo' + r, () => paint(r * 2 + 1, r * 2 + 1, () => flat('#b0fff0', el(r, r, r))));
+function drawObject(ctx, ch, x, y, theme, tick = 0) {
+  if (ch !== 'T' && !OBJECTS[ch]) return;
+  const tx = x / 16, ty = y / 16, h = hash(tx, ty), v = h % 12, t = { theme, h: h % 41, w: tileAtMap(theme, tx - 1, ty) === ch, e: tileAtMap(theme, tx + 1, ty) === ch };
+  const c = ch === 'T' ? cached('tree' + v, () => paint(24, 24, () => tree(v), v > 7)) : cached(`object${ch}${theme}${t.h}${t.w}${t.e}`, () => paint(16, 24, () => OBJECTS[ch](t)));
+  if (ch === 'T') x += (h >> 4) % 3 - 5;
+  if (ch === 'c' || ch === 'm' && theme === 'cave') { // breathing glow
+    ctx.globalAlpha = .13 + .07 * Math.sin(tick / 40 + h % 7);
+    (ch === 'c' ? [13, 9] : [9, 6]).forEach(r => ctx.drawImage(halo(r), x + 8 - r, y + (ch === 'c' ? 5 : 9) - r));
+    ctx.globalAlpha = 1;
+  }
+  const lean = SWAY[ch] ? wind(tx, ty, tick) : 0, bob = ch === 'i' && Math.sin(tick / 45 + h % 9) > .4 ? 1 : 0;
+  if (!lean) { ctx.drawImage(c, x, y - 8 + bob); return; }
+  ctx.drawImage(c, 0, 0, c.width, SWAY[ch], x + lean, y - 8, c.width, SWAY[ch]);
+  ctx.drawImage(c, 0, SWAY[ch], c.width, 24 - SWAY[ch], x, y - 8 + SWAY[ch], c.width, 24 - SWAY[ch]);
 }
 const drawGrassFront = (ctx, x, y) => ctx.drawImage(cached('grassFront', () => paint(16, 16, () => [1, 5, 9, 13].forEach(a => blade(a, 9)))), x, y);
 
@@ -772,6 +866,80 @@ function drawBuilding(ctx, { roof, label }, x, y) {
     drawText(c.getContext('2d'), label, 40 - (textWidth(label) >> 1), 16, '#483040', '#d8c090');
     return c;
   }), x, y);
+}
+
+const shadow = (...masks) => where(masks, i => { if (!ink[i]) { ink[i] = SHADOW; tone[i] = 3; } });
+const FEATURES = { // painted with 12 spare rows above the tiles
+  fountain: f => {
+    const stone = '#b4b0bc', rim = '#d4d0d8', [deep, mid, pale, foam] = ['#4090dc', '#60b0ec', '#98dcf8', '#f0fcff'];
+    add(stone, el(23.5, 42, 23, 15.5)); [[4, 48, 6, 54], [13, 52, 14, 58], [24, 53, 24, 59], [34, 52, 33, 58], [43, 48, 41, 54]].forEach(p => seam(...p));
+    add(rim, el(23.5, 38, 23, 14)); flat('#7c7890', el(23.5, 38, 19, 10.6)); flat(deep, el(23.5, 39.4, 18.4, 9.4)); flat(mid, el(23.5, 40.5, 14, 6.4)); flat(deep, el(23.5, 41, 8, 3.6));
+    const ring = (x, y, r) => { for (let a = 0; a < 360; a += 14) { const [u, v] = polar(0, 0, a, r); px(pale, Math.round(x + u), Math.round(y + v * .5)); } };
+    [[12, 40], [35, 40], [23, 46]].forEach(([x, y], i) => { const r = (f + i * 3 & 7) * .7 + 1; ring(x, y, r); px(foam, x, y, x + 1, y, x - 1, y + (f & 1)); });
+    add(stone, pg(20, 20, 28, 20, 29, 34, 33, 40, 15, 40, 19, 34)); seam(19, 34, 28, 34); line(foam, 14, 41, 33, 41);
+    add(rim, pg(9, 17, 39, 17, 34, 23, 28, 26, 20, 26, 14, 23)); flat(mid, el(23.5, 17, 13, 2.6)); line(pale, 15, 17, 32, 17);
+    add(stone, pg(21, 8, 27, 8, 28, 17, 20, 17)); // spout
+    for (let i = 0; i < 24; i++) { // falling streams: two from the jet, three from the bowl
+      const k = (i + f / 4) % 6 / 6, c = i % 3 ? pale : foam, go = (x, y, vx, up, fall) => px(c, Math.round(x + vx * k), Math.round(y - up * k + fall * k * k));
+      const lane = i / 6 | 0;
+      if (lane === 0) { go(23, 7, -11, 16, 25); go(24, 7, 11, 16, 25); } else if (lane === 1) { go(11, 21, -1, 0, 19); go(36, 21, 1, 0, 19); go(10, 21, -1, -3, 16); go(37, 21, 1, -3, 16); } else if (lane === 2) go(23, 26, 0, 0, 19); else go(24, 26, 0, -4, 15);
+    }
+    line(foam, 23, 2 + (f & 1), 23, 7); line(pale, 24, 3 - (f & 1), 24, 7);
+  },
+  well: () => {
+    const stone = '#a8a4b0';
+    add(stone, el(15.5, 35, 14, 8.4), pg(2, 26, 30, 26, 30, 35, 2, 35)); [31, 36].forEach(y => seam(2, y - 2, 8, y + 1, 16, y + 2, 24, y + 1, 29, y - 2)); [[8, 28, 8, 32], [17, 29, 17, 33], [25, 28, 25, 32], [5, 34, 5, 37], [13, 34, 13, 38], [21, 34, 21, 38]].forEach(p => seam(...p)); mark('#84b058', el(5, 39, 5, 3), el(26, 28, 3, 2));
+    add('#c8c4cc', el(15.5, 26, 14, 6.6)); flat('#2c2440', el(15.5, 26, 10, 4)); flat('#3870b0', el(15.5, 27.4, 7, 2)); px('#a4dcf8', 12, 27, 13, 27, 18, 28);
+    [4, 25].forEach(x => add('#946448', pg(x, 8, x + 4, 8, x + 4, 28, x, 28))); line('#e8d8b0', 15, 12, 15, 21); line('#6c4c44', 7, 14, 24, 14); line('#c08858', 7, 13, 24, 13);
+    add('#b07848', pg(11, 19, 21, 19, 19, 26, 13, 26)); line('#707890', 12, 21, 18, 21);
+    add('#c86050', pg(16, 0, 32, 10, 32, 14, 0, 14, 0, 10)); line('#f0a088', 2, 10, 15, 1); [[4, 11, 28, 11], [8, 7, 24, 7]].forEach(p => seam(...p)); [[6, 11, 6, 13], [12, 7, 12, 11], [19, 7, 19, 11], [16, 11, 16, 13], [25, 11, 25, 13]].forEach(p => seam(...p));
+  },
+};
+function drawFeature(ctx, { type }, x, y, tick) {
+  const f = type === 'fountain' ? (tick / 5 | 0) % 24 : 0, w = FEATURE_SIZE[type] * 16;
+  ctx.drawImage(cached(`${type}${f}`, () => paint(w + 4, w + 12, () => { FEATURES[type](f); shadow(el(w / 2 + 3, w + 1 - w / 4, w / 2 - 1, w / 4 + 2)); })), x, y - 12);
+}
+
+// ---------- life drawn over the world: everything is a pure function of tick and camera ----------
+const wrap = (v, size) => (v % size + size) % size;
+const cloudShadow = i => cached('cloudShadow' + i, () => paint(150, 80, () => flat('#182050', ...[[el(50, 44, 42, 20), el(88, 34, 38, 24), el(108, 50, 36, 18)], [el(60, 36, 50, 18), el(84, 52, 44, 16)], [el(72, 40, 34, 26), el(40, 48, 32, 16), el(112, 44, 30, 14)]][i])));
+const dot = (r, color) => cached(`dot${r}${color}`, () => paint(r * 2 + 1, r * 2 + 1, () => flat(color, el(r, r, r - .2))));
+function drawAmbient(ctx, theme, tick, camX, camY) {
+  const at = (c, x, y, alpha = 1) => { ctx.globalAlpha = alpha; ctx.drawImage(c, Math.round(x), Math.round(y)); ctx.globalAlpha = 1; };
+  const speck = (color, x, y, w = 1, h = 1, alpha = 1) => { ctx.globalAlpha = alpha; ctx.fillStyle = color; ctx.fillRect(Math.round(x), Math.round(y), w, h); ctx.globalAlpha = 1; };
+  // fn(x, y, seed) for one resident per world cell near the screen, in screen space
+  const residents = (size, fn) => { for (let j = Math.floor(camY / size) - 1; j * size < camY + 160 + size; j++) for (let i = Math.floor(camX / size) - 1; i * size < camX + 240 + size; i++) { const h = hash(i + 500, j + 900); fn(i * size + h % size - camX, j * size + (h >> 9) % size - camY, h); } };
+  if (theme === 'cave') {
+    for (let i = 0; i < 16; i++) speck('#e8d8e8', wrap(i * 61 + Math.sin(tick / 90 + i) * 14 - camX, 240), wrap(i * 37 - tick * (.05 + i % 4 * .02) - camY, 160), 1, 1, .2 + .2 * Math.sin(tick / 50 + i * 2));
+    residents(96, (x, y, h) => { // a drop falls, then a ring spreads
+      if (!'_~'.includes(tileAtMap(theme, Math.floor((x + camX) / 16), Math.floor((y + camY) / 16)) ?? '#')) return;
+      const t = (tick + h % 260) % 260;
+      if (t < 26) speck('#b8e8f8', x, y - 60 + t * t * .089, 1, 3, .7);
+      else if (t < 50) { const r = (t - 26) / 4; [-1, 1].forEach(k => { speck('#c8ecf8', x + k * r, y, 1, 1, .6 - r * .09); speck('#c8ecf8', x + k * r * .6, y - r * .35, 1, 1, .6 - r * .09); speck('#c8ecf8', x + k * r * .6, y + r * .35, 1, 1, .6 - r * .09); }); }
+    });
+    return;
+  }
+  if (theme !== 'town' && theme !== 'route') return;
+  for (let i = 0; i < 3; i++) at(cloudShadow(i), wrap(i * 170 + tick * .14 - camX, 510) - 150, wrap(i * 115 + tick * .03 - camY, 330) - 80, .1);
+  for (const { x, y } of MAPS[theme].buildings ?? []) for (let i = 0; i < 5; i++) { // chimney smoke
+    const age = (tick + i * 36) % 180 / 180, r = 1 + (age * 4 | 0);
+    if (Math.abs(x * 16 + 64 - camX - 120) < 160) at(dot(r, '#f0f0f8'), x * 16 + 64 - camX - r + age * 13 + Math.sin(age * 7 + i) * 2, y * 16 - 3 - camY - r - age * 26, .42 * (1 - age));
+  }
+  residents(112, (x, y, h) => { // butterflies wander round a home spot
+    const s = tick / 60 + h % 50, a = Math.round(x + Math.sin(s * .7) * 22 + Math.sin(s * 1.9) * 6), b = Math.round(y + Math.cos(s * .53) * 14 + Math.sin(s * 3.1) * 4);
+    const c = ['#fcfcf0', '#f8d858', '#f0a0d0', '#90c8f8'][h % 4], open = tick / 7 + h & 1;
+    speck('#403048', a, b, 1, 2); if (open) { speck(c, a - 2, b - 1, 2, 2); speck(c, a + 1, b - 1, 2, 2); } else { speck(c, a - 1, b - 1, 1, 2); speck(c, a + 1, b - 1, 1, 2); }
+  });
+  for (let i = 0; i < 12; i++) speck('#fcfcd8', wrap(i * 83 + tick * .16 + Math.sin(tick / 40 + i) * 6 - camX, 240), wrap(i * 47 + Math.sin(tick / 70 + i * 2) * 9 - tick * .05 - camY, 160), 1, 1, .35 + .3 * Math.sin(tick / 35 + i * 3)); // pollen
+  for (let i = 0; i < 5; i++) { // leaves tumble down
+    const x = wrap(i * 97 + tick * .32 + Math.sin(tick / 28 + i * 2) * 9 - camX, 260) - 10, y = wrap(i * 71 + tick * (.22 + i * .03) - camY, 180) - 10, turn = (tick / 12 + i | 0) % 3;
+    speck(i % 2 ? '#58b850' : '#e0b048', x, y, turn === 1 ? 1 : 2, turn === 2 ? 1 : 2);
+  }
+  const trip = tick % 1100; // a small flock crosses now and then
+  if (trip < 330) for (let i = 0; i < 4; i++) {
+    const x = trip * 1 - 30 - i * 11, y = 34 + hash(tick / 1100 | 0, 3) % 60 + Math.abs(i - 1) * 7 - trip * .06 + Math.sin(trip / 20 + i) * 2, up = (trip / 8 + i | 0) % 3;
+    speck('#182050', x + 8, y + 30, 5, 1, .18); speck('#484868', x, y, 3, 1); speck('#f8f8fc', x - 2, y - (up === 0 ? 2 : up === 1 ? 0 : -1), 2, 1); speck('#f8f8fc', x + 3, y - (up === 0 ? 2 : up === 1 ? 0 : -1), 2, 1); if (up === 0) { speck('#d8dcec', x - 1, y - 1, 1, 1); speck('#d8dcec', x + 3, y - 1, 1, 1); } speck('#f0a838', x + 3, y, 1, 1);
+  }
 }
 
 function drawRune(ctx, x, y, open = false) {
@@ -818,5 +986,5 @@ function drawBattleBack(ctx, theme) {
 const PAINT = { paint, cached, mask, el, pg, cv, polar, burst, fan, flame, add, mark, belly, glow, flat, box, line, px, stamp, seam, both, ramp, hex, mix, rgb };
 
 return { makeCanvas, drawText, textWidth, drawWindow, monSprite, silhouette, personSprite, PLAYER_LOOK, drawGround, drawObject,
-  drawGrassFront, drawBuilding, drawBattleBack, drawRune, PAINT };
+  drawGrassFront, drawBuilding, drawBattleBack, drawRune, drawFeature, drawAmbient, PAINT };
 })();

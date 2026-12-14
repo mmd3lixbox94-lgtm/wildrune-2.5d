@@ -60,18 +60,23 @@ if (!only) {
   });
 
   const tiles = section('Tiles');
-  for (const theme of ['town', 'cave', 'lab', 'rest', 'gym']) show(tiles, 17 * 18, 28, 3, theme, ctx => [...'.,wpT~FS#C_eoWfstr'].forEach((ch, i) => { drawGround(ctx, ch, i * 17, 10, 0, theme); drawObject(ctx, ch, i * 17, 10, theme); }));
+  for (const theme of ['town', 'cave', 'lab', 'rest', 'gym']) show(tiles, 17 * 29, 28, 2, theme, ctx => [...'.,wpT~FS#C_eoWfstrbLnklyciRmg'].forEach((ch, i) => { drawGround(ctx, ch, i * 17, 10, 0, theme); drawObject(ctx, ch, i * 17, 10, theme); }));
+
+  const features = section('Features');
+  for (const type of ['fountain', 'well']) for (const tick of [0, 20, 40]) show(features, 56, 64, 3, type + ' ' + tick, ctx => drawFeature(ctx, { type }, 2, 14, tick));
 
   const maps = section('Maps');
   const redraw = Object.entries(MAPS).map(([id, map]) => {
     const art = (ctx, tick) => {
       map.rows.forEach((row, y) => [...row].forEach((ch, x) => drawGround(ctx, ch, x * 16, y * 16, tick, id)));
-      (map.buildings || []).forEach(b => drawBuilding(ctx, b, b.x * 16, b.y * 16));
-      map.rows.forEach((row, y) => {
-        [...row].forEach((ch, x) => drawObject(ctx, ch, x * 16, y * 16, id));
+            map.rows.forEach((row, y) => {
+        (map.buildings || []).filter(b => b.y + 3 === y).forEach(b => drawBuilding(ctx, b, b.x * 16, b.y * 16));
+        (map.features || []).filter(a => a.y + (a.type === 'well' ? 1 : 2) === y).forEach(a => drawFeature(ctx, a, a.x * 16, a.y * 16, tick));
+        [...row].forEach((ch, x) => drawObject(ctx, ch, x * 16, y * 16, id, tick));
         map.npcs.filter(n => n.y === y).forEach(n => { ctx.drawImage(personSprite(n.look, n.dir, 0), n.x * 16, y * 16 - 7); if (row[n.x] === 'w') drawGrassFront(ctx, n.x * 16, y * 16); });
       });
     };
+    if (id === 'town' || id === 'route' || id === 'cave') show(maps, 240, 160, 3, map.name + ' with life', ctx => { ctx.save(); ctx.translate(-160, -160); art(ctx, 200); ctx.restore(); drawAmbient(ctx, id, 200, 160, 160); });
     const c = show(maps, map.rows[0].length * 16, map.rows.length * 16, 2, map.name, ctx => art(ctx, 0));
     return tick => art(c.getContext('2d'), tick);
   });

@@ -106,7 +106,7 @@ const MAPS = {
     'TT.g...g.ppppppppppppppppppppppppppp.,b,.gTT',
     'TT.b.g...L.g..g.g....pp..n.....gg..L....g.TT',
     'TT.....,,,ggBB.FFFFF.ppgFFFFF..b....,,,,.mTT',
-    'TTTT...,,,l.BB.,,,,,Lpp.,,n,,....mT.,,,,..TT',
+    'TTTT...,,,l.BB.,,,,,Lpp.,,,,,....mT.,,,,..TT',
     'TTTT...,,,..g..,,,,,,pp.,,,BBB......,,,,lgTT',
     'TTTTg..gb...b..,,,,,gpp.,,,BBBn...........TT',
     'TTTT..b..g.g......gg.pp,.g.BBB.......TT...TT',

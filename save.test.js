@@ -1,5 +1,6 @@
 // Run: node save.test.js
 const assert = require('assert'), fs = require('fs'), vm = require('vm'), path = require('path');
+globalThis.PLAYER_LOOK = {}; // from art.js
 globalThis.MessageChannel = class { port1 = {}; port2 = {}; }; // the real one would keep Node running
 for (const f of ['data.js', 'rules.js', 'game.js']) vm.runInThisContext(fs.readFileSync(path.join(__dirname, f), 'utf8'), f);
 vm.runInThisContext(`(assert) => {
@@ -33,9 +34,10 @@ vm.runInThisContext(`(assert) => {
   set('version', undefined, 0, 2, '1');
   set('name', undefined, null, '', ' ', ' Kai', 'Kai ', 'elevenchars', 'Zo\u00eb', 'a\\nb', 'Kai\\n', 7, ['Kai']);
   set('map', undefined, 'moon', '__proto__', 'constructor', 'toString', ['route'], 3);
-  set('x', ...counts, 0); set('y', ...counts, 0);
+  set('x', ...counts); set('y', ...counts);
   set('dir', undefined, 'north', '__proto__', ['up']);
-  bad('on a person', s => { const n = MAPS.route.npcs[0]; s.x = n.x; s.y = n.y; });
+  // A spot that is now a tree, or off the map, keeps the progress and starts in town
+  for (const spot of [{ x: 0, y: 0 }, { x: 999, y: 999 }]) assert.deepStrictEqual(read({ ...good(), ...spot }), { ...good(), map: 'town', ...MAPS.town.start });
   set('coins', ...counts); set('items', undefined, null, [], 3); set('items.rune', ...counts, 100);
   set('flags', undefined, null, [], 'x', {}, { starter: 1 }, { starter: true, moon: true }, { starter: true, constructor: true }, { starter: true, sable: true }, { starter: true, badge: true });
   bad('proto flag', s => JSON.stringify(s).replace('"pim":true', '"__proto__":true'));
@@ -50,5 +52,31 @@ vm.runInThisContext(`(assert) => {
   set('party.0.moves.0.id', undefined, 'splat', '__proto__', 'valueOf'); set('party.0.moves.0.pp', ...counts, 99);
   bad('all fainted', s => s.party.forEach(m => { m.hp = 0; }));
   bad('outside without a starter', s => Object.assign(s, fresh(), { map: 'route', x: entry.tx, y: entry.ty }));
+
+  // The player may have saved on the home tile of someone who was out walking: accept it and move that person aside
+  const onWarp = (x, y) => here().warps.some(w => w.x === x && w.y === y), apart = () => new Set([P, ...npcs].map(p => p.x + ',' + p.y)).size === npcs.length + 1;
+  for (const [map, m] of Object.entries(MAPS)) for (const n of m.npcs) {
+    if (!WALKABLE.includes(m.rows[n.y][n.x])) continue;
+    S = read({ ...good(), map, x: n.x, y: n.y });
+    enterMap(map, S.x, S.y, S.dir);
+    const moved = npcs.find(p => p.id === n.id);
+    assert(P.x === n.x && P.y === n.y && apart() && WALKABLE.includes(tileAt(moved.x, moved.y)) && !onWarp(moved.x, moved.y), 'not moved aside: ' + n.id);
+    assert(Math.abs(moved.x - n.x) + Math.abs(moved.y - n.y) <= 3, 'moved too far: ' + n.id);
+  }
+  // People wander for an hour: always on free ground, off warps and doorsteps, near home; trainers and staff stay put
+  for (const [map, m] of Object.entries(MAPS)) {
+    S = { ...good(), map };
+    const entry = Object.values(MAPS).flatMap(o => o.warps).find(w => w.to === map), steps = {};
+    enterMap(map, entry.tx, entry.ty, 'down');
+    for (let t = 0; t < 216000; t++) {
+      wander(true);
+      for (const n of npcs) if (n.left === 16) {
+        steps[n.id] = (steps[n.id] ?? 0) + 1;
+        assert(apart() && WALKABLE.includes(tileAt(n.x, n.y)) && Math.abs(n.x - n.home.x) <= 2 && Math.abs(n.y - n.home.y) <= 2, n.id + ' went astray');
+        assert(!here().warps.some(w => Math.abs(w.x - n.x) + Math.abs(w.y - n.y) < 2), n.id + ' blocks a door');
+      }
+    }
+    for (const n of m.npcs) assert.strictEqual(!!steps[n.id], !n.trainer && !n.role && n.id !== 'guard', n.id + ' steps: ' + steps[n.id]);
+  }
   console.log('ok');
 }`)(assert);

@@ -1,5 +1,5 @@
 // Saves -----------------------------------------------------------------------------------------
-const SAVE_KEY = 'wildrune-save', FILE_KEY = 'wildrune-file-choice';
+const SAVE_KEY = 'wildrune-save', FILE_KEY = 'wildrune-file-choice', FX_KEY = 'wildrune-effects';
 const MAX_SAVE = 200000, MAX_COINS = 999999, MAX_ITEM = 99, MAX_BOX = 300;
 
 // Turns untrusted text into a fresh, fully checked game state, or throws an Error with a message for the player.
@@ -17,7 +17,9 @@ function readSave(text) {
   const badPlace = 'Its location is damaged.', badBag = 'Its bag is damaged.', badFlags = 'Its progress is damaged.';
   need(own(MAPS, s.map) && int(s.x, 0, 999) && int(s.y, 0, 999) && ['up', 'down', 'left', 'right'].includes(s.dir), badPlace);
   const map = MAPS[s.map];
-  need(WALKABLE.includes(map.rows[s.y]?.[s.x] ?? '#') && !map.npcs.some(n => n.x === s.x && n.y === s.y), badPlace);
+  // A spot that a later version of the map has filled in must not cost the player their progress: start them in town.
+  // A person's home tile is fine, enterMap moves them aside.
+  const spot = WALKABLE.includes(map.rows[s.y]?.[s.x] ?? '#') ? { map: s.map, x: s.x, y: s.y } : { map: 'town', ...MAPS.town.start };
 
   need(typeof s.name === 'string' && /^[!-~]([ -~]{0,8}[!-~])?$/.test(s.name), 'Its player name is damaged.');
   need(int(s.coins, 0, MAX_COINS) && isObj(s.items), badBag);
@@ -53,7 +55,7 @@ function readSave(text) {
   const party = s.party.map(readMon), box = s.box.map(readMon);
   if (s.starter === null) need(!party.length && !box.length && !flags.starter && !map.wild && !map.npcs.some(n => n.trainer), badTeam);
   else need(own(COUNTER, s.starter) && flags.starter && party.some(alive), badTeam);
-  return { version: 1, name: s.name, map: s.map, x: s.x, y: s.y, dir: s.dir, starter: s.starter, flags, coins: s.coins, items, party, box };
+  return { version: 1, name: s.name, ...spot, dir: s.dir, starter: s.starter, flags, coins: s.coins, items, party, box };
 }
 
 const newGame = () => ({ version: 1, name: '', map: 'town', ...MAPS.town.start, dir: 'down', starter: null, flags: {}, coins: 200, items: { rune: 0, salve: 0 }, party: [], box: [] });
@@ -71,6 +73,7 @@ const held = new Set();
 let ctx, S, P, B = null, npcs = [], view = () => {}, fade = 0, fadeColor = '#000', banner = '', bannerEnd = 0, grace = 0;
 let tick = 0, due = 0, last = 0, wake = null;
 let pressed = '', now = '', clicked = null, click = null, hover = null; // the waiting press and click, and this step's
+let goal = null, busy = false; // who or what the player is walking to by mouse; true while a trainer walks up
 let talking = false; // someone's words are appearing right now
 let typing = null; // the text so far while the player types a name
 const layers = [], steps = new MessageChannel();
@@ -88,6 +91,7 @@ function runStep() {
   due--; tick++;
   now = pressed; pressed = '';
   click = clicked; clicked = null;
+  wander(view === drawWorld && !layers.length && !fade && !busy);
   const go = wake; wake = null;
   go?.();
   steps.port2.postMessage(0);
@@ -100,6 +104,7 @@ function frame(t) {
   if (Math.abs(n - 1) < .1) n = 1; // near 60Hz: exactly one step a frame, so walking never judders
   last = t;
   draw();
+  applyEffects();
   due = Math.min(due + n, 5);
   runStep();
 }
@@ -117,6 +122,31 @@ function draw() {
     ctx.globalAlpha = 1;
   }
 }
+
+// Screen effects are optional: with fx.js missing or failing, the plain canvas is the game.
+let effects = typeof FX === 'undefined' ? null : FX, covered = -1; // covered = tick at which a full-screen list hid the scene
+function applyEffects() {
+  if (!effects) return;
+  const scene = !S || covered === tick ? 'menu' : view === drawWorld ? 'world' : view === drawBattle ? 'battle' : 'cinematic';
+  try {
+    effects.apply(ctx.canvas, { scene, theme: S?.map ?? 'town', tick, lights: scene === 'world' ? worldLights() : scene === 'battle' ? battleLights() : [] });
+  } catch (e) {
+    console.warn('Effects turned off:', e.message);
+    try { effects.setLevel(0); } catch { /* nothing more to switch off */ }
+    effects = null;
+  }
+}
+function worldLights() {
+  const [cx, cy] = camera(), m = here(), lights = [];
+  const GLOW = { L: [8, -2, 40, '#ffd890'], c: [8, 6, 34, '#70d8ff'], ...(m.dark && { m: [8, 10, 22, '#90f0a0'] }) };
+  for (let y = (cy >> 4) - 2; y <= (cy >> 4) + 12; y++) for (let x = (cx >> 4) - 2; x <= (cx >> 4) + 17; x++) {
+    const g = GLOW[m.rows[y]?.[x]];
+    if (g) lights.push({ x: x * 16 + g[0] - cx, y: y * 16 + g[1] - cy, r: g[2], color: g[3] });
+  }
+  return lights.filter(l => !layers.length || l.y < 112); // none behind a text box
+}
+const battleLights = () => [[B.foe, 202, 40], [B.me, 40, 74]] // roughly where the tail flames are
+  .filter(([s]) => !s.hide && s.mon.line === 'fire').map(([s, x, y]) => ({ x: x + s.dx, y: y + s.drop, r: 26 + 4 * s.mon.stage, color: '#ff9040' }));
 
 function showBanner(text) { banner = text; bannerEnd = tick + 100; }
 async function fadeTo(to, frames = 14, color = '#000') {
@@ -266,6 +296,7 @@ function drawMon(mon) {
 }
 
 const pickMon = (list, opts) => choose(list.map(monName), { w: 88, h: 160, dy: 24, rows: 6, ...opts, info: (i, top) => {
+  covered = tick;
   list.slice(top, top + 6).forEach((m, r) => {
     const y = 19 + r * 24, part = m.hp / stat(m, 'hp');
     drawText(ctx, 'Lv' + m.level, 13, y, '#606068');
@@ -388,8 +419,35 @@ const place = (who, x, y, dir) => Object.assign(who, { x, y, dir, px: x * 16, py
 function enterMap(map, x, y, dir) {
   S.map = map;
   P = place({ look: PLAYER_LOOK }, x, y, dir);
-  npcs = here().npcs.map(n => place({ ...n }, n.x, n.y, n.dir));
+  npcs = here().npcs.map(n => place({ ...n, home: n, left: 0 }, n.x, n.y, n.dir));
+  busy = false;
+  const n = npcAt(x, y); // they were out walking when the player took their place
+  if (n) {
+    const at = { x, y };
+    for (const d of findPath(mayStand) ?? []) { at.x += DIRS[d][0]; at.y += DIRS[d][1]; }
+    place(n, at.x, at.y, n.dir);
+  }
   showBanner(here().name);
+}
+
+// People keep clear of the player, each other, and every warp and the tile next to it.
+const mayStand = (x, y) => isOpen(x, y) && !(P.x === x && P.y === y) && !here().warps.some(w => Math.abs(w.x - x) + Math.abs(w.y - y) < 2);
+
+// Runs every step: finishes steps already begun and, if allowed, lets people look around or start one.
+function wander(allowed) {
+  for (const n of npcs) {
+    if (n.left) {
+      n.left--;
+      const [dx, dy] = DIRS[n.way];
+      n.px = n.x * 16 - dx * n.left; n.py = n.y * 16 - dy * n.left;
+      n.frame = n.left > 8 ? 1 + n.foot : 0;
+    } else if (allowed && n !== goal && !n.trainer && !n.role && n.id !== 'guard' && Math.random() < 1 / 240) {
+      n.dir = n.way = pick(Object.keys(DIRS));
+      const x = n.x + DIRS[n.dir][0], y = n.y + DIRS[n.dir][1];
+      if (Math.random() < .3 || Math.abs(x - n.home.x) > 2 || Math.abs(y - n.home.y) > 2 || !mayStand(x, y)) continue;
+      n.x = x; n.y = y; n.foot ^= 1; n.left = 16;
+    }
+  }
 }
 
 function camera() {
@@ -407,6 +465,7 @@ function drawWorld() {
   // Back to front. Buildings are 4 rows tall, so look past the bottom edge for them.
   for (let y = y0; y <= y1 + 4; y++) {
     for (const b of m.buildings ?? []) if (b.y + 3 === y) drawBuilding(ctx, b, b.x * 16, b.y * 16);
+    if (typeof drawFeature === 'function') for (const v of m.features ?? []) if (v.y + (v.type === 'fountain' ? 2 : 1) === y) drawFeature(ctx, v, v.x * 16, v.y * 16, tick);
     for (const p of [...npcs, P]) if (Math.ceil(p.py / 16) === y) {
       const px = Math.round(p.px), py = Math.round(p.py);
       ctx.drawImage(personSprite(p.look, p.dir, p.frame), px, py - 7);
@@ -416,9 +475,10 @@ function drawWorld() {
         drawText(ctx, '!', px + 7, py - 21, '#d02818', null);
       }
     }
-    if (m.rows[y]) for (let x = x0; x <= x1; x++) drawObject(ctx, m.rows[y][x], x * 16, y * 16, S.map);
+    if (m.rows[y]) for (let x = Math.max(0, x0 - 1); x <= Math.min(m.rows[0].length - 1, x1 + 1); x++) drawObject(ctx, m.rows[y][x], x * 16, y * 16, S.map, tick); // trees lean over their neighbours
   }
   ctx.restore();
+  if (typeof drawAmbient === 'function') drawAmbient(ctx, S.map, tick, cx, cy);
   if (m.dark) {
     const mid = Math.round(P.px) - cx + 8, eye = Math.round(P.py) - cy + 4;
     ctx.fillStyle = 'rgba(8,8,28,.3)';
@@ -462,20 +522,20 @@ function findPath(done) {
   return null;
 }
 
-// What a click on the map means: { menu }, or a path to walk plus, for a person or sign, the goal to use there.
+// What a click on the map means: { menu }, or done(x, y) for where to walk plus, for a person or sign, the target to use there.
 function aim(spot) {
   const [cx, cy] = camera(), x = spot.x + cx, y = spot.y + cy, tx = Math.floor(x / 16), ty = Math.floor(y / 16);
   const over = p => x >= p.px && x < p.px + 16 && y >= p.py - 7 && y < p.py + 16;
-  const goal = npcs.find(over) ?? (here().signs?.[tx + ',' + ty] ? { x: tx, y: ty } : null);
-  if (goal) return { goal, path: findPath((a, b) => Math.abs(a - goal.x) + Math.abs(b - goal.y) === 1 && !warpAt(a, b)) };
+  const target = npcs.find(over) ?? (here().signs?.[tx + ',' + ty] ? { x: tx, y: ty } : null);
+  if (target) return { target, done: (a, b) => Math.abs(a - target.x) + Math.abs(b - target.y) === 1 && !warpAt(a, b) };
   if (over(P)) return { menu: true };
   const b = here().buildings?.find(b => tx >= b.x && tx < b.x + 5 && ty >= b.y && ty < b.y + 4); // a building means its door
   const [gx, gy] = b ? [b.x + 2, b.y + 3] : [tx, ty];
-  return { path: isOpen(gx, gy) ? findPath((a, b) => a === gx && b === gy) : null };
+  return { done: (a, b) => a === gx && b === gy };
 }
 
 async function world() {
-  let idle = true, path = [], goal = null;
+  let idle = true, path = [], done = null;
   const stop = () => { idle = true; path = []; goal = null; };
   for (;;) {
     if (now) { path = []; goal = null; }
@@ -486,7 +546,9 @@ async function world() {
       const to = aim(spot);
       stop();
       if (to.menu) { await menu(); continue; }
-      if (to.path) { path = to.path; goal = to.goal; }
+      path = findPath(to.done) ?? [];
+      done = to.done;
+      if (path.length || done(P.x, P.y)) goal = to.target ?? null; // they wait for the player
     }
     if (goal && !path.length) {
       P.dir = Object.keys(DIRS).find(d => P.x + DIRS[d][0] === goal.x && P.y + DIRS[d][1] === goal.y);
@@ -512,7 +574,10 @@ async function world() {
     } else if (!isOpen(x, y)) {
       P.frame = 0;
       await step();
-      path = [];
+      if (auto) {
+        path = findPath(done) ?? [];
+        if (!path.length) stop();
+      }
     } else {
       await walk(P, dir, auto || KEYS.run.some(k => held.has(k)) ? 8 : 16); // mouse walks run
       if (await arrive(warp)) stop();
@@ -553,6 +618,7 @@ function sees(n) {
 
 async function trainerSpots(n) {
   const look = n.dir, far = sees(n) - 1;
+  busy = true;
   P.frame = 0;
   n.alert = true;
   sfx('alert');
@@ -564,6 +630,7 @@ async function trainerSpots(n) {
   // Back to their post, so nobody is ever left standing in a path or on a saved position
   for (let i = 0; i < far; i++) await walk(n, TURN[look], 12);
   n.dir = look;
+  busy = false;
 }
 
 // Returns false if the player lost.
@@ -682,7 +749,8 @@ async function menu() {
   P.frame = 0;
   sfx('confirm');
   for (let i = 0; ;) {
-    i = await choose(['Runekin', 'Bag', 'Save', 'Save file', ['Sound', LEVELS[soundLevel()]], 'Close'], { x: 146, y: 4, w: 94, at: i, info: () => {
+    const rows = ['Runekin', 'Bag', 'Save', 'Save file', ['Sound', LEVELS[soundLevel()]], ...(effects ? [['Effects', effects.levels[effects.level]]] : []), 'Close'];
+    i = await choose(rows, { x: 146, y: 4, w: 94, at: i, info: () => {
       drawWindow(ctx, 4, 128, 112, 28);
       drawText(ctx, S.name, 11, 133);
       drawText(ctx, `Coins: ${S.coins}`, 11, 144);
@@ -694,8 +762,13 @@ async function menu() {
     else if (i === 4) {
       const level = await choose(LEVELS, { x: 62, y: 40, at: soundLevel() });
       if (level >= 0) { setSound(level); sfx('confirm'); }
-    }
-    else return;
+    } else if (rows[i]?.[0] === 'Effects') {
+      const level = await choose(effects.levels, { x: 62, y: 40, at: effects.level });
+      if (level >= 0) {
+        effects.setLevel(level);
+        try { localStorage.setItem(FX_KEY, String(level)); } catch { /* remembered for this visit only */ }
+      }
+    } else return;
   }
 }
 
@@ -1128,14 +1201,18 @@ if (typeof document !== 'undefined') {
     const r = ctx.canvas.getBoundingClientRect();
     return { x: (e.clientX - r.left) * 240 / r.width, y: (e.clientY - r.top) * 160 / r.height };
   };
-  ctx.canvas.addEventListener('click', e => { wakeSound(); clicked = toScreen(e); });
-  ctx.canvas.addEventListener('mousemove', e => { hover = toScreen(e); });
-  ctx.canvas.addEventListener('wheel', e => { // scrolls long lists
-    if (!layers.length) return;
+  const onScreen = p => p.x >= 0 && p.x < 240 && p.y >= 0 && p.y < 160;
+  // On the window, so the effects canvas lying over the game cannot swallow them
+  addEventListener('click', e => { const p = toScreen(e); if (onScreen(p)) { wakeSound(); clicked = p; } });
+  addEventListener('mousemove', e => { hover = toScreen(e); });
+  addEventListener('wheel', e => { // scrolls long lists
+    if (!layers.length || !onScreen(toScreen(e))) return;
     e.preventDefault();
     pressed = e.deltaY > 0 ? 'arrowdown' : 'arrowup';
   }, { passive: false });
   addEventListener('blur', () => held.clear());
+  const level = stored(FX_KEY);
+  if (effects && effects.levels[level]) effects.setLevel(Number(level));
   requestAnimationFrame(t => { last = t; frame(t); });
   main();
 }
