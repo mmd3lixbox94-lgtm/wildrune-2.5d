@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<title>Wildrune gallery</title>
+<style>
+  body { margin: 8px; background: #e8ecdc; font: 13px sans-serif; color: #383840; }
+  canvas { image-rendering: pixelated; vertical-align: top; }
+  figure { display: inline-block; margin: 2px; text-align: center; }
+  h2 { margin: 4px; }
+</style>
+<body>
+<script src="data.js"></script>
+<script src="rules.js"></script>
+<script src="art.js"></script>
+<script>
+const section = title => { const s = document.createElement('section'); s.innerHTML = `<h2>${title}</h2>`; document.body.append(s); return s; };
+const show = (parent, w, h, scale, caption, art) => {
+  const c = makeCanvas(w, h), f = document.createElement('figure');
+  c.style.width = w * scale + 'px';
+  f.append(c, Object.assign(document.createElement('figcaption'), { textContent: caption }));
+  parent.append(f);
+  art(c.getContext('2d'));
+  return c;
+};
+
+const only = new URLSearchParams(location.search).get('line'); // ?line=fire shows one line
+for (const [line, { names }] of Object.entries(LINES)) {
+  if (only && only !== line) continue;
+  const s = section(line);
+  for (const back of [false, true]) {
+    names.forEach((name, stage) => show(s, 64, 64, 3, name + (back ? ' back' : ''), ctx => ctx.drawImage(monSprite(line, stage, back), 0, 0)));
+    s.append(document.createElement('br'));
+  }
+}
+
+if (!only) {
+  const people = section('People');
+  [['player', PLAYER_LOOK], ...Object.values(MAPS).flatMap(m => m.npcs.map(n => [n.id, n.look]))].forEach(([id, look]) =>
+    show(people, 16 * 12, 21, 3, id, ctx => ['down', 'up', 'left', 'right'].forEach((dir, d) => [0, 1, 2].forEach(step => ctx.drawImage(personSprite(look, dir, step), (d * 3 + step) * 16, 0)))));
+
+  const battles = section('Battle');
+  [['route', 'leaf', 'water'], ['cave', 'storm', 'stone'], ['gym', 'stone', 'fire']].forEach(([theme, foe, own], i) => show(battles, 240, 160, 2, theme, ctx => {
+    drawBattleBack(ctx, theme);
+    ctx.drawImage(monSprite(foe, i + 1), 152, 12); ctx.drawImage(monSprite(own, i + 1, true), 28, 50);
+    drawWindow(ctx, 8, 10, 104, 30); drawText(ctx, LINES[foe].names[i + 1], 15, 17); drawWindow(ctx, 130, 72, 104, 36); drawText(ctx, LINES[own].names[i + 1], 137, 79);
+    drawWindow(ctx, 0, 112, 240, 48); drawText(ctx, `Wild ${LINES[foe].names[i + 1]} appeared!\nWhat will you do?`, 10, 121);
+  }));
+
+  const text = section('Window, font and rune');
+  show(text, 240, 80, 3, '', ctx => {
+    drawWindow(ctx, 0, 0, 240, 80);
+    drawText(ctx, ' !"#$%&\'()*+,-./0123456789:;<=>?@\nABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`\nabcdefghijklmnopqrstuvwxyz{|}~\nThe quick brown fox jumps over 13 lazy dogs.', 10, 10);
+    drawText(ctx, 'No shadow', 10, 60, '#d04030', null); drawRune(ctx, 100, 62); drawRune(ctx, 130, 62, true); ctx.drawImage(silhouette(personSprite(PLAYER_LOOK, 'down', 0), '#4060c0'), 160, 54);
+  });
+
+  const tiles = section('Tiles');
+  for (const theme of ['town', 'cave', 'lab', 'rest', 'gym']) show(tiles, 17 * 18, 28, 3, theme, ctx => [...'.,wpT~FS#C_eoWfstr'].forEach((ch, i) => { drawGround(ctx, ch, i * 17, 10, 0, theme); drawObject(ctx, ch, i * 17, 10, theme); }));
+
+  const maps = section('Maps');
+  const redraw = Object.entries(MAPS).map(([id, map]) => {
+    const art = (ctx, tick) => {
+      map.rows.forEach((row, y) => [...row].forEach((ch, x) => drawGround(ctx, ch, x * 16, y * 16, tick, id)));
+      (map.buildings || []).forEach(b => drawBuilding(ctx, b, b.x * 16, b.y * 16));
+      map.rows.forEach((row, y) => {
+        [...row].forEach((ch, x) => drawObject(ctx, ch, x * 16, y * 16, id));
+        map.npcs.filter(n => n.y === y).forEach(n => { ctx.drawImage(personSprite(n.look, n.dir, 0), n.x * 16, y * 16 - 7); if (row[n.x] === 'w') drawGrassFront(ctx, n.x * 16, y * 16); });
+      });
+    };
+    const c = show(maps, map.rows[0].length * 16, map.rows.length * 16, 2, map.name, ctx => art(ctx, 0));
+    return tick => art(c.getContext('2d'), tick);
+  });
+  let ticks = 0;
+  setInterval(() => { ticks += 10; redraw.forEach(r => r(ticks)); }, 167);
+}
+</script>

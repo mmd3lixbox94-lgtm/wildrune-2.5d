@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Wildrune</title>
+<style>
+  body { margin: 0; background: #14141c; color: #c8c8d0; font: 14px/1.5 system-ui, sans-serif; text-align: center; }
+  canvas { display: block; margin: 0 auto; background: #000; image-rendering: pixelated; cursor: pointer; }
+  #help { margin: 0; padding: 8px 12px; }
+  kbd { color: #fff; font: inherit; font-weight: 600; }
+</style>
+</head>
+<body>
+<canvas id="screen" width="240" height="160" role="img" aria-label="Wildrune, a Runekin-catching adventure played with the keyboard or mouse. Controls are listed below."></canvas>
+<p id="help">
+  <kbd>Arrows</kbd> or <kbd>WASD</kbd> move &middot; <kbd>Z</kbd>, <kbd>Space</kbd> or <kbd>Enter</kbd> confirm &middot;
+  <kbd>X</kbd>, <kbd>Esc</kbd> or <kbd>Backspace</kbd> go back &middot; hold <kbd>X</kbd> or <kbd>Shift</kbd> to run &middot;
+  <kbd>Enter</kbd> or <kbd>Esc</kbd> open the menu while exploring &middot; <kbd>M</kbd> sound on/off<br>
+  <kbd>Mouse</kbd> click to walk, talk, read and choose &middot; click your character for the menu &middot; click beside a menu to go back
+</p>
+<input id="file" type="file" accept=".json,application/json" hidden aria-label="Load a Wildrune save file">
+<script src="data.js"></script>
+<script src="rules.js"></script>
+<script src="art.js"></script>
+<script src="art-opening.js"></script>
+<script src="art-people.js"></script>
+<script src="sound.js"></script>
+<script src="game.js"></script>
+</body>
+</html>

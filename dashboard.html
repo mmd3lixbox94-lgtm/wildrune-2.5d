@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>Wildrune dashboard</title>
+<style>
+  body { margin: 0; background: #f3f5ee; color: #24302a; font: 15px/1.5 system-ui, sans-serif; }
+  main { max-width: 1040px; margin: auto; padding: 28px 20px 60px; }
+  h1 { margin: 0; font-size: 28px } h2 { margin: 36px 0 12px; font-size: 19px } h3 { margin: 0; font-size: 15px } p { margin: 4px 0 }
+  .grid { display: grid; gap: 12px } .team { grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)) }
+  .card { background: #fff; border: 1px solid #d5dccd; border-radius: 8px; padding: 14px }
+  .state { font-weight: 600 } .done { color: #2c7a3c } .busy { color: #9a5b00 } .muted { color: #5c6a60; font-size: 13px }
+  .line { display: grid; grid-template-columns: repeat(auto-fit, minmax(105px, 1fr)); gap: 8px; margin-bottom: 8px }
+  .mon { text-align: center; padding: 8px 4px } .maps { grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr)); align-items: start }
+  canvas { image-rendering: pixelated; max-width: 100% } .mon canvas { width: 128px } #close { width: 100%; border-radius: 8px }
+  .empty { height: 92px; display: grid; place-items: center; border: 1px dashed #b9c4b3; border-radius: 6px; margin-bottom: 6px }
+  iframe { width: 100%; height: 560px; border: 0; border-radius: 8px }
+</style>
+<main>
+  <h1>Wildrune</h1>
+  <p class="muted">Checks for new work every 30 seconds. <span id="time"></span></p>
+  <h2>Who's working</h2>
+  <div class="grid team">
+    <div class="card"><h3>Claude (lead)</h3><p class="state done">Rules and maps done</p><p id="lead"></p><p class="muted">Next: join the pieces and play-test</p></div>
+    <div class="card"><h3>Art agent</h3><p class="state" id="art"></p><p>Monsters, people, tiles, buildings, battle scenes</p></div>
+    <div class="card"><h3>Coding agent</h3><p class="state" id="code"></p><p>Walking, battles, menus, saving, monster cries</p></div>
+  </div>
+  <section id="game" hidden><h2>The game right now</h2><p><a href="index.html" target="_blank">Open it full size</a></p></section>
+  <section id="view"><h2>How close you'll be when you play</h2><p class="muted">Your screen follows you around the zone. This is outside your house in Fernhollow at playing size.</p><canvas id="close" width="240" height="160"></canvas></section>
+  <h2>Monsters</h2><div id="mons"></div>
+  <h2>Whole zones, zoomed out</h2><p class="muted" id="mapnote"></p><div class="grid maps" id="maps"></div>
+  <h2>Coming up</h2>
+  <div class="card"><p><b>Opening scene</b>: Ignarok, the Professor, your name, Darksasia. With both agents now</p><p><b>Desert and cowboy town</b>: planned, not started</p><p><b>Cyberpunk city</b>: later</p></div>
+</main>
+<script src="data.js"></script><script src="art.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const add = (parent, tag, cls = '', text = '') => { const e = parent.appendChild(document.createElement(tag)); e.className = cls; e.textContent = text; return e; };
+const setState = (id, done, text) => { $(id).textContent = text; $(id).classList.add(done ? 'done' : 'busy'); };
+const lines = Object.entries(LINES), maps = Object.entries(MAPS);
+$('time').textContent = 'Last checked ' + new Date().toLocaleTimeString();
+$('lead').textContent = `${lines.length * 4} monsters, ${Object.keys(MOVES).length - 1} moves, ${maps.length} maps, ${maps.flatMap(([, m]) => m.npcs).filter(n => n.trainer).length} trainers`;
+
+let drawn = 0;
+for (const [id, l] of lines) {
+  const row = add($('mons'), 'div', 'line');
+  l.names.forEach((name, stage) => {
+    const c = add(row, 'div', 'card mon');
+    try { c.append(monSprite(id, stage)); drawn++; } catch { add(c, 'div', 'empty muted', 'Not drawn yet'); }
+    add(c, 'h3', '', name);
+    add(c, 'div', 'muted', l.type + (stage ? `, evolves at level ${EVOLVE_AT[stage - 1]}` : ', first form'));
+  });
+}
+setState('art', drawn === 20, drawn ? `${drawn} of 20 monsters drawn` : 'Working, nothing saved yet');
+
+// Plain colour blocks stand in until the real tiles exist.
+const BLOCK = { '.': '#8fce78', ',': '#e6a0b8', w: '#4f9c4c', p: '#e0cc94', T: '#2d6b46', '~': '#5a9ee0', F: '#b08a5a', S: '#8a5a30', B: '#b8584c', D: '#4a2c20', '#': '#6a5a50', C: '#201820', _: '#a8947c', e: '#f4e8b0', o: '#80705f', W: '#c8ccd8', f: '#ead9b4', s: '#8a6238', t: '#b5824a', r: '#d05848' };
+let realTiles = true;
+for (const [id, m] of maps) {
+  const c = add($('maps'), 'div', 'card'), cv = add(c, 'canvas'), w = m.rows[0].length, g = cv.getContext('2d');
+  cv.width = w * 16; cv.height = m.rows.length * 16;
+  const each = fn => m.rows.forEach((r, y) => [...r].forEach((ch, x) => fn(ch, x * 16, y * 16)));
+  try {
+    each((ch, x, y) => drawGround(g, ch, x, y, 0, id));
+    for (const b of m.buildings ?? []) drawBuilding(g, b, b.x * 16, b.y * 16);
+    each((ch, x, y) => drawObject(g, ch, x, y, id));
+    for (const n of m.npcs) g.drawImage(personSprite(n.look, n.dir, 0), n.x * 16, n.y * 16 - 7);
+  } catch {
+    realTiles = false;
+    each((ch, x, y) => { g.fillStyle = BLOCK[ch]; g.fillRect(x, y, 16, 16); });
+    for (const n of m.npcs) { g.fillStyle = '#fff'; g.fillRect(n.x * 16 + 2, n.y * 16 + 2, 12, 12); g.fillStyle = n.look.shirt; g.fillRect(n.x * 16 + 4, n.y * 16 + 4, 8, 8); }
+  }
+  add(c, 'h3', '', m.name);
+  add(c, 'div', 'muted', `${w} x ${m.rows.length} steps`);
+  if (id === 'town') $('close').getContext('2d').drawImage(cv, -6 * 16, -20 * 16);
+}
+$('mapnote').textContent = realTiles ? 'Drawn with the real game art.' : 'Real layouts in placeholder colours. White squares are people.';
+
+// Preload reports whether game.js exists without running it on this page.
+const probe = document.createElement('link');
+Object.assign(probe, { rel: 'preload', as: 'script', href: 'game.js' });
+const refresh = () => setTimeout(() => location.reload(), 30000);
+probe.onload = () => { setState('code', false, 'Game code saved, still being tested'); $('game').hidden = false; $('view').hidden = true; const f = add($('game'), 'iframe'); f.title = 'Wildrune'; f.src = 'index.html'; if (drawn < 20) refresh(); };
+probe.onerror = () => { setState('code', false, 'Working, nothing saved yet'); refresh(); };
+document.head.append(probe);
+</script>
+</html>

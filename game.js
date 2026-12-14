@@ -1,0 +1,1139 @@
+// Saves -----------------------------------------------------------------------------------------
+const SAVE_KEY = 'wildrune-save', FILE_KEY = 'wildrune-file-choice';
+const MAX_SAVE = 200000, MAX_COINS = 999999, MAX_ITEM = 99, MAX_BOX = 300;
+
+// Turns untrusted text into a fresh, fully checked game state, or throws an Error with a message for the player.
+function readSave(text) {
+  const need = (ok, why) => { if (!ok) throw new Error(why); };
+  const own = (o, k) => typeof k === 'string' && Object.hasOwn(o, k);
+  const int = (n, lo, hi) => Number.isInteger(n) && n >= lo && n <= hi;
+  const isObj = o => typeof o === 'object' && o !== null && !Array.isArray(o);
+  need(typeof text === 'string' && text.length <= MAX_SAVE, 'It is too big to be a Wildrune save.');
+  let s;
+  try { s = JSON.parse(text); } catch { throw new Error('It is not a Wildrune save file.'); }
+  need(isObj(s) && own(s, 'version'), 'It is not a Wildrune save file.');
+  need(s.version === 1, 'It comes from a different version of Wildrune.');
+
+  const badPlace = 'Its location is damaged.', badBag = 'Its bag is damaged.', badFlags = 'Its progress is damaged.';
+  need(own(MAPS, s.map) && int(s.x, 0, 999) && int(s.y, 0, 999) && ['up', 'down', 'left', 'right'].includes(s.dir), badPlace);
+  const map = MAPS[s.map];
+  need(WALKABLE.includes(map.rows[s.y]?.[s.x] ?? '#') && !map.npcs.some(n => n.x === s.x && n.y === s.y), badPlace);
+
+  need(typeof s.name === 'string' && /^[!-~]([ -~]{0,8}[!-~])?$/.test(s.name), 'Its player name is damaged.');
+  need(int(s.coins, 0, MAX_COINS) && isObj(s.items), badBag);
+  const items = {};
+  for (const k in ITEMS) {
+    need(own(s.items, k) && int(s.items[k], 0, MAX_ITEM), badBag);
+    items[k] = s.items[k];
+  }
+
+  const trainers = Object.values(MAPS).flatMap(m => m.npcs).filter(n => n.trainer), flags = {};
+  const known = ['starter', ...trainers.flatMap(n => n.gives ? [n.id, n.gives] : [n.id])];
+  need(isObj(s.flags), badFlags);
+  for (const k of Object.keys(s.flags)) {
+    need(known.includes(k) && s.flags[k] === true, badFlags);
+    flags[k] = true;
+  }
+  // A beaten trainer without their gift would block the story for good
+  need(trainers.every(n => !n.gives || flags[n.id] === flags[n.gives]), badFlags);
+
+  const readMon = m => {
+    const bad = 'One of its Runekin is damaged.';
+    need(isObj(m) && own(LINES, m.line) && own(NATURES, m.nature) && int(m.level, 1, MAX_LEVEL) && int(m.stage, 0, stageAt(m.level)), bad);
+    need(int(m.xp, xpFor(m.level), m.level === MAX_LEVEL ? xpFor(MAX_LEVEL) : xpFor(m.level + 1) - 1), bad);
+    need(Array.isArray(m.moves) && int(m.moves.length, 1, 4) && m.moves.every(v => isObj(v) && own(MOVES, v.id) && int(v.pp, 0, MOVES[v.id].pp)), bad);
+    need(new Set(m.moves.map(v => v.id)).size === m.moves.length, bad);
+    const mon = { line: m.line, level: m.level, stage: m.stage, xp: m.xp, nature: m.nature, moves: m.moves.map(v => ({ id: v.id, pp: v.pp })) };
+    need(int(m.hp, 0, stat(mon, 'hp')), bad);
+    mon.hp = m.hp;
+    return mon;
+  };
+  const badTeam = 'Its team is damaged.';
+  need(Array.isArray(s.party) && s.party.length <= 6 && Array.isArray(s.box) && s.box.length <= MAX_BOX, badTeam);
+  const party = s.party.map(readMon), box = s.box.map(readMon);
+  if (s.starter === null) need(!party.length && !box.length && !flags.starter && !map.wild && !map.npcs.some(n => n.trainer), badTeam);
+  else need(own(COUNTER, s.starter) && flags.starter && party.some(alive), badTeam);
+  return { version: 1, name: s.name, map: s.map, x: s.x, y: s.y, dir: s.dir, starter: s.starter, flags, coins: s.coins, items, party, box };
+}
+
+const newGame = () => ({ version: 1, name: '', map: 'town', ...MAPS.town.start, dir: 'down', starter: null, flags: {}, coins: 200, items: { rune: 0, salve: 0 }, party: [], box: [] });
+
+// Loop and input --------------------------------------------------------------------------------
+const KEYS = {
+  up: ['arrowup', 'w'], down: ['arrowdown', 's'], left: ['arrowleft', 'a'], right: ['arrowright', 'd'],
+  ok: ['z', ' ', 'enter'], back: ['x', 'escape', 'backspace'], run: ['x', 'shift'], menu: ['enter', 'escape'],
+};
+const USED = new Set([...Object.values(KEYS).flat(), 'm']);
+const DIRS = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] };
+const TURN = { up: 'down', down: 'up', left: 'right', right: 'left' };
+const held = new Set();
+// S = saved state, P = player on the map, B = current battle
+let ctx, S, P, B = null, npcs = [], view = () => {}, fade = 0, fadeColor = '#000', banner = '', bannerEnd = 0, grace = 0;
+let tick = 0, due = 0, last = 0, wake = null;
+let pressed = '', now = '', clicked = null, click = null, hover = null; // the waiting press and click, and this step's
+let talking = false; // someone's words are appearing right now
+let typing = null; // the text so far while the player types a name
+const layers = [], steps = new MessageChannel();
+
+const step = () => new Promise(r => { wake = r; });
+const takeClick = () => { const c = click; click = null; return c; };
+// A press or click lives for one step and is used up by whoever takes it, so it can never do two things.
+const take = name => KEYS[name].includes(now) && (now = '', true);
+const wait = async n => { while (n-- > 0) await step(); };
+const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
+
+// One step per browser task, so everything awaiting this step settles before the next one starts.
+function runStep() {
+  if (due < 1) return;
+  due--; tick++;
+  now = pressed; pressed = '';
+  click = clicked; clicked = null;
+  const go = wake; wake = null;
+  go?.();
+  steps.port2.postMessage(0);
+}
+steps.port1.onmessage = runStep;
+
+function frame(t) {
+  requestAnimationFrame(frame);
+  let n = (t - last) * .06;
+  if (Math.abs(n - 1) < .1) n = 1; // near 60Hz: exactly one step a frame, so walking never judders
+  last = t;
+  draw();
+  due = Math.min(due + n, 5);
+  runStep();
+}
+
+function draw() {
+  view();
+  for (const l of layers) l();
+  if (tick < bannerEnd) {
+    drawWindow(ctx, 4, 4, textWidth(banner) + 16, 18);
+    drawText(ctx, banner, 12, 9);
+  }
+  if (fade > 0) {
+    ctx.globalAlpha = fade; ctx.fillStyle = fadeColor;
+    ctx.fillRect(0, 0, 240, 160);
+    ctx.globalAlpha = 1;
+  }
+}
+
+function showBanner(text) { banner = text; bannerEnd = tick + 100; }
+async function fadeTo(to, frames = 14, color = '#000') {
+  fadeColor = color;
+  const from = fade;
+  for (let i = 1; i <= frames; i++) { fade = from + (to - from) * i / frames; await step(); }
+}
+
+// Text boxes and menus --------------------------------------------------------------------------
+async function layer(drawIt, body) {
+  layers.push(drawIt);
+  const result = await body();
+  layers.splice(layers.indexOf(drawIt), 1);
+  return result;
+}
+
+function wrap(text, width) {
+  const lines = [''];
+  for (const word of text.split(' ')) {
+    const longer = lines.at(-1) ? lines.at(-1) + ' ' + word : word;
+    if (textWidth(longer) <= width) lines[lines.length - 1] = longer; else lines.push(word);
+  }
+  return lines;
+}
+function pages(text) {
+  const lines = wrap(text, 222), out = [];
+  while (lines.length) out.push(lines.splice(0, 3));
+  return out;
+}
+function drawBox(lines, chars = 999) {
+  drawWindow(ctx, 0, 112, 240, 48);
+  lines.forEach((l, i) => { drawText(ctx, l.slice(0, Math.max(0, chars)), 9, 120 + i * 12); chars -= l.length; });
+}
+
+const blinking = () => tick % 200 < 8;
+function drawSpeaker(who) {
+  const face = who && portrait(who, talking && tick % 12 < 6, blinking());
+  if (!face) return;
+  drawWindow(ctx, 4, 58, 56, 56);
+  ctx.drawImage(face, 8, 62);
+}
+
+// auto = battle pace: moves on by itself, and one press skips it. who = id of the person speaking, for the portrait.
+async function say(text, auto = false, who = null) {
+  for (const lines of pages(text)) {
+    const total = lines.join('').length;
+    let shown = 0, age = 0;
+    await layer(() => {
+      drawSpeaker(who);
+      drawBox(lines, shown);
+      if (!auto && shown >= total && tick % 40 < 26) { ctx.fillStyle = '#d85040'; for (let i = 0; i < 3; i++) ctx.fillRect(226 + i, 149 + i, 5 - 2 * i, 1); }
+    }, async () => {
+      for (;;) {
+        await step();
+        const done = shown >= total;
+        shown += 2;
+        talking = shown < total;
+        if (done) age++;
+        if (take('ok') || take('back') || takeClick()) {
+          if (auto || done) return;
+          shown = total;
+          talking = false;
+        }
+        if (auto && age > 26 + total / 2) return;
+      }
+    });
+  }
+}
+const tell = text => say(text, true);
+const speak = (who, text) => say(text, false, who);
+
+// Returns the chosen index, or -1 for back. away = clicking beside the menu goes back. Items are a label or [label, right-hand label]. info(index, top) draws extras.
+async function choose(items, { x = 0, y = 0, w = 84, dy = 12, cols = 1, rows = 99, h, at = 0, back = true, away = back, info } = {}) {
+  const n = items.length, cw = (w - 8) / cols;
+  let i = clamp(at, 0, n - 1), top = 0;
+  rows = Math.min(rows, Math.ceil(n / cols));
+  h ??= rows * dy + 8;
+  const rowAt = p => {
+    const c = Math.floor((p.x - x - 4) / cw), r = Math.floor((p.y - y - 4) / dy), k = (top + r) * cols + c;
+    return c >= 0 && c < cols && r >= 0 && r < rows && k < n ? k : -1;
+  };
+  return layer(() => {
+    const row = Math.floor(i / cols);
+    top = clamp(top, row - rows + 1, row);
+    drawWindow(ctx, x, y, w, h);
+    for (let k = top * cols; k < Math.min(n, (top + rows) * cols); k++) {
+      const [label, right] = [items[k]].flat(), tx = x + 5 + k % cols * cw;
+      const ty = y + 4 + (Math.floor(k / cols) - top) * dy + Math.floor((Math.min(dy, 20) - 8) / 2);
+      if (k === i) drawText(ctx, '>', tx, ty, '#c83828');
+      drawText(ctx, label, tx + 8, ty);
+      if (right) drawText(ctx, right, x + w - 7 - textWidth(right), ty);
+    }
+    info?.(i, top);
+  }, async () => {
+    for (;;) {
+      await step();
+      const move = (take('down') - take('up')) * cols + (cols > 1 ? take('right') - take('left') : 0);
+      const to = cols > 1 ? i + move : (i + move + n) % n;
+      if (to !== i && to >= 0 && to < n) { i = to; sfx('cursor'); }
+      if (hover) { const k = rowAt(hover); hover = null; if (k >= 0) i = k; }
+      const spot = takeClick();
+      if (spot) {
+        const k = rowAt(spot);
+        if (k >= 0) { sfx('confirm'); return i = k; }
+        if (away) return -1;
+      }
+      if (take('ok')) { sfx('confirm'); return i; }
+      if (back && take('back')) return -1;
+    }
+  });
+}
+
+async function ask(text, options = ['Yes', 'No'], who = null) {
+  const all = pages(text), end = all.pop();
+  for (const p of all) await speak(who, p.join(' '));
+  const w = Math.max(...options.map(textWidth)) + 22, h = options.length * 12 + 8;
+  return layer(() => { drawSpeaker(who); drawBox(end); }, () => choose(options, { x: 240 - w, y: 112 - h, w, away: false }));
+}
+
+// Runekin and bag screens -----------------------------------------------------------------------
+const alive = m => m.hp > 0;
+const typeName = t => t[0].toUpperCase() + t.slice(1);
+const hpColor = part => part > .5 ? '#48b850' : part > .2 ? '#e0a820' : '#d84030';
+function bar(x, y, w, part, color, h = 3) {
+  ctx.fillStyle = '#484850'; ctx.fillRect(x - 1, y - 1, w + 2, h + 2);
+  ctx.fillStyle = '#d0d0c8'; ctx.fillRect(x, y, w, h);
+  ctx.fillStyle = color; ctx.fillRect(x, y, part > 0 ? Math.max(1, Math.round(w * part)) : 0, h);
+}
+
+function drawMon(mon) {
+  const line = LINES[mon.line], [up, down] = NATURES[mon.nature], ability = ABILITIES[line.ability], x = 96;
+  drawWindow(ctx, 88, 0, 152, 160);
+  ctx.drawImage(monSprite(mon.line, mon.stage), 170, 3);
+  drawText(ctx, typeName(line.type), x, 7, TYPE_COLOR[line.type]);
+  drawText(ctx, mon.nature + ' nature', x, 17);
+  drawText(ctx, `HP ${mon.hp}/${stat(mon, 'hp')}`, x, 27);
+  [['atk', 'Attack'], ['def', 'Defense'], ['spd', 'Speed']].forEach(([k, label], i) =>
+    drawText(ctx, `${label} ${stat(mon, k)}`, x, 37 + i * 10, k === up ? '#c83828' : k === down ? '#3868c0' : undefined));
+  drawText(ctx, mon.level < MAX_LEVEL ? `Next level: ${xpFor(mon.level + 1) - mon.xp} XP` : 'Top level', x, 68);
+  drawText(ctx, ability.name, x, 80, '#7848a0');
+  wrap(ability.info, 138).forEach((l, i) => drawText(ctx, l, x, 90 + i * 10));
+  mon.moves.forEach((m, i) => {
+    const pp = `${m.pp}/${MOVES[m.id].pp}`;
+    drawText(ctx, MOVES[m.id].name, x, 113 + i * 10, TYPE_COLOR[MOVES[m.id].type]);
+    drawText(ctx, pp, 233 - textWidth(pp), 113 + i * 10);
+  });
+}
+
+const pickMon = (list, opts) => choose(list.map(monName), { w: 88, h: 160, dy: 24, rows: 6, ...opts, info: (i, top) => {
+  list.slice(top, top + 6).forEach((m, r) => {
+    const y = 19 + r * 24, part = m.hp / stat(m, 'hp');
+    drawText(ctx, 'Lv' + m.level, 13, y, '#606068');
+    bar(42, y + 3, 38, part, hpColor(part));
+  });
+  if (opts?.back !== false) drawText(ctx, '< Back', 7, 149, '#707078', null);
+  if (list.length > 6) drawText(ctx, `${i + 1}/${list.length}`, 81 - textWidth(`${i + 1}/${list.length}`), 149, '#707078', null);
+  drawMon(list[i]);
+} });
+
+async function monstersScreen() {
+  if (!S.party.length) return say('You have no Runekin yet.');
+  for (let i = 0; (i = await pickMon(S.party, { at: i })) >= 0;) {
+    if (i && await ask(`Make ${monName(S.party[i])} your lead Runekin?`) === 0) {
+      S.party.unshift(...S.party.splice(i, 1));
+      i = 0;
+    }
+  }
+}
+
+const ITEM_IDS = Object.keys(ITEMS);
+const itemInfo = i => {
+  const id = ITEM_IDS[i], coins = `Coins: ${S.coins}`;
+  drawBox(id ? [ITEMS[id].info, `You have ${S.items[id]}.`, coins] : [coins]);
+};
+// The bag: resolves to an item the player has, or undefined.
+async function pickItem(at = 0) {
+  for (;;) {
+    at = await choose([...ITEM_IDS.map(id => [ITEMS[id].name, 'x' + S.items[id]]), 'Back'], { x: 140, y: 68, w: 100, at, info: itemInfo });
+    const id = ITEM_IDS[at];
+    if (!id || S.items[id]) return id;
+    await say(`You have no ${ITEMS[id].name.toLowerCase()}s left.`);
+  }
+}
+async function useSalve() {
+  const mon = S.party[await pickMon(S.party)];
+  if (!mon) return false;
+  const gain = Math.min(SALVE_HP, stat(mon, 'hp') - mon.hp);
+  if (!alive(mon)) { await say(`${monName(mon)} has fainted. Only a rest can help.`); return false; }
+  if (!gain) { await say(`${monName(mon)} is already at full HP.`); return false; }
+  S.items.salve--;
+  mon.hp += gain;
+  sfx('heal');
+  await say(`${monName(mon)} recovered ${gain} HP.`, !!B);
+  return true;
+}
+async function bagScreen() {
+  for (let id; (id = await pickItem(ITEM_IDS.indexOf(id)));) {
+    if (id === 'rune') await say('Throw it at a wild Runekin during a battle.');
+    else if (S.party.length) await useSalve();
+    else await say('You have no Runekin yet.');
+  }
+}
+
+// Saving and loading ----------------------------------------------------------------------------
+const saveText = () => JSON.stringify({ ...S, x: P.x, y: P.y, dir: P.dir });
+function stored(key) { try { return localStorage.getItem(key); } catch { return null; } }
+
+async function saveFile() {
+  try {
+    const a = document.createElement('a'), url = URL.createObjectURL(new Blob([saveText()], { type: 'application/json' }));
+    a.href = url; a.download = 'wildrune-save.json';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  } catch { return say('Sorry, your browser would not create the file.'); }
+  // The page cannot see whether a download finished, so the player has to check
+  await say('Your browser was asked to download wildrune-save.json. Check that it is in your downloads, and keep it somewhere safe.');
+}
+
+async function saveGame() {
+  const text = saveText();
+  try {
+    localStorage.setItem(SAVE_KEY, text);
+    if (localStorage.getItem(SAVE_KEY) !== text) throw new Error('not stored');
+  } catch {
+    if (await ask('NOT saved: this browser will not store data for the game. Download a save file instead?') === 0) await saveFile();
+    return;
+  }
+  sfx('save');
+  await say('Progress saved in this browser.');
+  let choice = stored(FILE_KEY);
+  if (!choice) {
+    choice = await ask('Also download a save file each time? It keeps you safe if browser data is cleared.') === 0 ? 'yes' : 'no';
+    try { localStorage.setItem(FILE_KEY, choice); } catch { /* asks again next time */ }
+    if (choice === 'no') await say('OK. "Save file" is in the menu whenever you want one.');
+  }
+  if (choice === 'yes') await saveFile();
+}
+
+// Returns a checked game state, or null.
+async function loadFile() {
+  const input = document.getElementById('file');
+  let file;
+  input.value = '';
+  input.onchange = () => { file = input.files[0] ?? null; };
+  input.oncancel = () => { file = null; };
+  input.click();
+  await layer(() => drawBox(['Choose your wildrune-save.json file.', 'Press X to go back.']), async () => {
+    while (file === undefined) { await step(); if (take('back')) file = null; }
+  });
+  input.onchange = input.oncancel = null;
+  if (!file) return null;
+  try {
+    const state = readSave(file.size > MAX_SAVE ? null : await file.text());
+    await say('Save file loaded! To keep it in this browser too, pick Save in the menu.');
+    return state;
+  } catch (e) {
+    await say(`That file cannot be loaded. ${e.message} Nothing was changed.`);
+    return null;
+  }
+}
+
+// World -----------------------------------------------------------------------------------------
+const here = () => MAPS[S.map];
+const tileAt = (x, y) => here().rows[y]?.[x] ?? '#';
+const npcAt = (x, y) => npcs.find(n => n.x === x && n.y === y);
+const isOpen = (x, y) => WALKABLE.includes(tileAt(x, y)) && !npcAt(x, y);
+const place = (who, x, y, dir) => Object.assign(who, { x, y, dir, px: x * 16, py: y * 16, frame: 0, foot: 0 });
+
+function enterMap(map, x, y, dir) {
+  S.map = map;
+  P = place({ look: PLAYER_LOOK }, x, y, dir);
+  npcs = here().npcs.map(n => place({ ...n }, n.x, n.y, n.dir));
+  showBanner(here().name);
+}
+
+function camera() {
+  const W = here().rows[0].length * 16, H = here().rows.length * 16;
+  return [W <= 240 ? (W - 240) / 2 : clamp(Math.round(P.px) - 112, 0, W - 240), H <= 160 ? (H - 160) / 2 : clamp(Math.round(P.py) - 72, 0, H - 160)];
+}
+
+function drawWorld() {
+  const m = here(), [cx, cy] = camera();
+  const x0 = Math.max(0, cx >> 4), x1 = Math.min(m.rows[0].length - 1, (cx + 239) >> 4), y0 = Math.max(0, cy >> 4), y1 = (cy + 159) >> 4;
+  ctx.fillStyle = '#000'; ctx.fillRect(0, 0, 240, 160);
+  ctx.save();
+  ctx.translate(-cx, -cy);
+  for (let y = y0; y <= Math.min(y1, m.rows.length - 1); y++) for (let x = x0; x <= x1; x++) drawGround(ctx, m.rows[y][x], x * 16, y * 16, tick, S.map);
+  // Back to front. Buildings are 4 rows tall, so look past the bottom edge for them.
+  for (let y = y0; y <= y1 + 4; y++) {
+    for (const b of m.buildings ?? []) if (b.y + 3 === y) drawBuilding(ctx, b, b.x * 16, b.y * 16);
+    for (const p of [...npcs, P]) if (Math.ceil(p.py / 16) === y) {
+      const px = Math.round(p.px), py = Math.round(p.py);
+      ctx.drawImage(personSprite(p.look, p.dir, p.frame), px, py - 7);
+      for (const gx of new Set([Math.floor(p.px / 16), Math.ceil(p.px / 16)])) if (tileAt(gx, y) === 'w') drawGrassFront(ctx, gx * 16, y * 16);
+      if (p.alert) {
+        drawWindow(ctx, px, py - 26, 16, 18);
+        drawText(ctx, '!', px + 7, py - 21, '#d02818', null);
+      }
+    }
+    if (m.rows[y]) for (let x = x0; x <= x1; x++) drawObject(ctx, m.rows[y][x], x * 16, y * 16, S.map);
+  }
+  ctx.restore();
+  if (m.dark) {
+    const mid = Math.round(P.px) - cx + 8, eye = Math.round(P.py) - cy + 4;
+    ctx.fillStyle = 'rgba(8,8,28,.3)';
+    for (const r of [60, 88]) for (let y = 0; y < 160; y++) {
+      const half = Math.round(Math.sqrt(Math.max(0, r * r - (y - eye) ** 2)));
+      ctx.fillRect(0, y, Math.max(0, mid - half), 1);
+      ctx.fillRect(mid + half, y, Math.max(0, 240 - mid - half), 1);
+    }
+  }
+}
+
+async function walk(who, dir, frames) {
+  const [dx, dy] = DIRS[dir], fx = who.px, fy = who.py;
+  let key = '', spot = null;
+  who.dir = dir; who.x += dx; who.y += dy; who.foot ^= 1;
+  for (let i = 1; i <= frames; i++) {
+    who.px = fx + dx * 16 * i / frames; who.py = fy + dy * 16 * i / frames;
+    who.frame = i <= frames / 2 ? 1 + who.foot : 0;
+    await step();
+    key = now || key; spot = click || spot;
+  }
+  now = key; click = spot; // pressed mid-tile: act on it now
+}
+
+const dirOf = key => Object.keys(DIRS).find(d => KEYS[d].includes(key));
+const heldDir = () => [...held].map(dirOf).filter(Boolean).at(-1); // the newest key wins
+const warpAt = (x, y) => here().warps.find(w => w.x === x && w.y === y);
+
+// Shortest way to the first tile where done(x, y) is true, as a list of directions; null if there is none.
+function findPath(done) {
+  const seen = new Set([P.x + ',' + P.y]), todo = [{ x: P.x, y: P.y, path: [] }];
+  for (const { x, y, path } of todo) {
+    if (done(x, y)) return path;
+    for (const dir in DIRS) {
+      const nx = x + DIRS[dir][0], ny = y + DIRS[dir][1], key = nx + ',' + ny;
+      if (seen.has(key) || !isOpen(nx, ny) || (warpAt(nx, ny) && !done(nx, ny))) continue;
+      seen.add(key);
+      todo.push({ x: nx, y: ny, path: [...path, dir] });
+    }
+  }
+  return null;
+}
+
+// What a click on the map means: { menu }, or a path to walk plus, for a person or sign, the goal to use there.
+function aim(spot) {
+  const [cx, cy] = camera(), x = spot.x + cx, y = spot.y + cy, tx = Math.floor(x / 16), ty = Math.floor(y / 16);
+  const over = p => x >= p.px && x < p.px + 16 && y >= p.py - 7 && y < p.py + 16;
+  const goal = npcs.find(over) ?? (here().signs?.[tx + ',' + ty] ? { x: tx, y: ty } : null);
+  if (goal) return { goal, path: findPath((a, b) => Math.abs(a - goal.x) + Math.abs(b - goal.y) === 1 && !warpAt(a, b)) };
+  if (over(P)) return { menu: true };
+  const b = here().buildings?.find(b => tx >= b.x && tx < b.x + 5 && ty >= b.y && ty < b.y + 4); // a building means its door
+  const [gx, gy] = b ? [b.x + 2, b.y + 3] : [tx, ty];
+  return { path: isOpen(gx, gy) ? findPath((a, b) => a === gx && b === gy) : null };
+}
+
+async function world() {
+  let idle = true, path = [], goal = null;
+  const stop = () => { idle = true; path = []; goal = null; };
+  for (;;) {
+    if (now) { path = []; goal = null; }
+    if (take('menu')) { await menu(); continue; }
+    if (take('ok')) { await interact(); continue; }
+    const spot = takeClick();
+    if (spot) {
+      const to = aim(spot);
+      stop();
+      if (to.menu) { await menu(); continue; }
+      if (to.path) { path = to.path; goal = to.goal; }
+    }
+    if (goal && !path.length) {
+      P.dir = Object.keys(DIRS).find(d => P.x + DIRS[d][0] === goal.x && P.y + DIRS[d][1] === goal.y);
+      stop();
+      await interact();
+      continue;
+    }
+    const auto = path.length > 0, dir = auto ? path.shift() : heldDir() ?? dirOf(now);
+    if (!dir) { idle = true; P.frame = 0; await step(); continue; }
+    if (idle && !auto && dir !== P.dir) { // a tap only turns
+      P.dir = dir;
+      await wait(6);
+      if (heldDir() !== dir) continue;
+    }
+    idle = false;
+    P.dir = dir;
+    const x = P.x + DIRS[dir][0], y = P.y + DIRS[dir][1], warp = warpAt(x, y);
+    if (warp?.need && !S.flags[warp.need]) {
+      P.frame = 0;
+      await say(warp.deny);
+      held.clear(); // a key still down must not ask again
+      stop();
+    } else if (!isOpen(x, y)) {
+      P.frame = 0;
+      await step();
+      path = [];
+    } else {
+      await walk(P, dir, auto || KEYS.run.some(k => held.has(k)) ? 8 : 16); // mouse walks run
+      if (await arrive(warp)) stop();
+    }
+  }
+}
+
+// Returns true if something happened there.
+async function arrive(warp) {
+  if (warp) {
+    P.frame = 0;
+    await fadeTo(1);
+    enterMap(warp.to, warp.tx, warp.ty, P.dir);
+    await fadeTo(0);
+    return true;
+  }
+  for (const n of npcs) if (n.trainer && !S.flags[n.id] && sees(n)) { await trainerSpots(n); return true; }
+  const wild = here().wild;
+  if (grace > 0) grace--;
+  else if (wild && tileAt(P.x, P.y) === wild.tile && Math.random() < wild.rate) {
+    const [lo, hi] = wild.levels;
+    P.frame = 0;
+    await fight([makeMon(pick(wild.lines), lo + Math.floor(Math.random() * (hi - lo + 1)))]);
+    return true;
+  }
+}
+
+// How many tiles ahead a trainer sees the player, or 0.
+function sees(n) {
+  const [dx, dy] = DIRS[n.dir];
+  for (let i = 1; i <= 4; i++) {
+    const x = n.x + dx * i, y = n.y + dy * i;
+    if (P.x === x && P.y === y) return i;
+    if (!isOpen(x, y)) return 0;
+  }
+  return 0;
+}
+
+async function trainerSpots(n) {
+  const look = n.dir, far = sees(n) - 1;
+  P.frame = 0;
+  n.alert = true;
+  sfx('alert');
+  await wait(40);
+  n.alert = false;
+  for (let i = 0; i < far; i++) await walk(n, look, 12);
+  P.dir = TURN[look];
+  if (!await challenge(n)) return;
+  // Back to their post, so nobody is ever left standing in a path or on a saved position
+  for (let i = 0; i < far; i++) await walk(n, TURN[look], 12);
+  n.dir = look;
+}
+
+// Returns false if the player lost.
+async function challenge(n) {
+  const t = n.trainer;
+  await speak(n.id, `${t.name}: ${t.intro}`);
+  if (!await fight(t.team.map(([line, level]) => makeMon(line === 'counter' ? COUNTER[S.starter] : line, level)), { ...t, look: n.look, id: n.id })) return false;
+  S.flags[n.id] = true;
+  if (n.gives) { S.flags[n.gives] = true; sfx('catch'); }
+  if (n.gives === 'stone') await say('You received the ECHO STONE!');
+  if (n.gives === 'badge') {
+    await say('You earned the FERNHOLLOW BADGE!');
+    await say('Congratulations! You have finished this first slice of Wildrune. The world stays open, so keep exploring, catching and training.');
+  }
+  await speak(n.id, `${t.name}: ${t.after}`);
+  return true;
+}
+
+async function interact() {
+  const x = P.x + DIRS[P.dir][0], y = P.y + DIRS[P.dir][1], n = npcAt(x, y), sign = here().signs?.[x + ',' + y];
+  P.frame = 0;
+  if (sign) return say(sign);
+  if (!n) return;
+  const was = n.dir;
+  n.dir = TURN[P.dir];
+  if (n.role === 'prof') await professor();
+  else if (n.role === 'keeper') await keeper();
+  else if (!n.trainer) for (const l of n.lines) await speak(n.id, l);
+  else if (S.flags[n.id]) await speak(n.id, `${n.trainer.name}: ${n.trainer.after}`);
+  else await challenge(n);
+  n.dir = was;
+}
+
+async function professor() {
+  if (S.starter) return speak('prof', 'Professor: ' + (
+    S.flags.badge ? 'A badge already! Final forms awaken at level 18. Can you raise one of every kind?'
+    : S.flags.stone ? 'The ECHO STONE! It opens the GYM on the east side of town. Rest your team before you go in.'
+    : S.flags.ivo || S.flags.lia ? 'ECHO CAVE is at the north end of Route 1. The ECHO STONE should be deep inside, far to the north.'
+    : 'Catch a few Runekin in the tall grass of Route 1, north of town. ECHO CAVE lies beyond it.'));
+  await speak('prof', `Professor: There you are, ${S.name}! Three young Runekin are looking for a partner. Which one will you choose?`);
+  const lines = Object.keys(COUNTER);
+  for (let i = 0; ;) {
+    i = await choose([...lines.map(l => LINES[l].names[0]), 'Not yet'], { x: 8, y: 20, w: 80, dy: 16, at: i, away: false, info: k => {
+      if (!lines[k]) return;
+      const line = LINES[lines[k]];
+      drawWindow(ctx, 96, 8, 136, 96);
+      ctx.drawImage(monSprite(lines[k], 0), 132, 10);
+      drawText(ctx, `${typeName(line.type)} type`, 106, 78, TYPE_COLOR[line.type]);
+      drawText(ctx, ABILITIES[line.ability].name, 106, 89);
+    } });
+    if (!lines[i]) return speak('prof', 'Professor: Take your time. Come back when you are ready.');
+    cry(lines[i], 0);
+    if (await ask(`${LINES[lines[i]].names[0]}, the ${lines[i].toUpperCase()} Runekin. Is this your partner?`, ['Yes', 'No'], 'prof') !== 0) continue;
+    S.starter = lines[i];
+    S.flags.starter = true;
+    S.party.push(makeMon(lines[i], 5));
+    S.items.rune += 5; S.items.salve += 2;
+    sfx('catch');
+    await say(`${monName(S.party[0])} joined you! You also received 5 RUNES and 2 SALVES.`);
+    return speak('prof', 'Professor: Throw a RUNE at a weakened wild Runekin to bind it to you. Route 1 starts at the north gate. Good luck!');
+  }
+}
+
+async function keeper() {
+  await speak('keeper', 'Welcome to the REST HOUSE!');
+  for (;;) {
+    const i = await ask('How can I help you?', ['Heal', 'Shop', 'Storage', 'Leave'], 'keeper');
+    if (i === 0) {
+      if (!S.party.length) { await speak('keeper', 'You have no Runekin yet. See the Professor in the LAB.'); continue; }
+      S.party.forEach(healMon);
+      sfx('heal');
+      await speak('keeper', 'Your Runekin are fully rested.');
+    } else if (i === 1) await shop();
+    else if (i === 2) await storage();
+    else return speak('keeper', 'Take care out there!');
+  }
+}
+
+async function shop() {
+  for (let i = 0; ;) {
+    i = await choose([...ITEM_IDS.map(id => [ITEMS[id].name, '' + ITEMS[id].price]), 'Done'], { x: 140, y: 68, w: 100, at: i, info: itemInfo });
+    const id = ITEM_IDS[i];
+    if (!id) return;
+    if (S.coins < ITEMS[id].price) await say('You do not have enough coins.');
+    else if (S.items[id] >= MAX_ITEM) await say('Your bag cannot hold any more of those.');
+    else { S.coins -= ITEMS[id].price; S.items[id]++; }
+  }
+}
+
+async function storage() {
+  for (let i = 0; ;) {
+    if (!S.box.length) return say('Storage is empty. New Runekin come here when your team of 6 is full.');
+    i = await pickMon(S.box, { at: i });
+    if (i < 0) return;
+    const mon = S.box[i];
+    if (S.party.length < 6) {
+      S.box.splice(i, 1);
+      S.party.push(mon);
+    } else {
+      await say(`Your team is full. Who should swap places with ${monName(mon)}?`);
+      const j = await pickMon(S.party);
+      if (j < 0) continue;
+      const out = S.party[j];
+      healMon(out);
+      S.box[i] = out;
+      S.party[j] = mon;
+      await say(`${monName(out)} went to storage.`);
+    }
+    healMon(mon);
+    await say(`${monName(mon)} joined your team.`);
+  }
+}
+
+const LEVELS = ['Off', 'Low', 'Medium', 'High'];
+async function menu() {
+  P.frame = 0;
+  sfx('confirm');
+  for (let i = 0; ;) {
+    i = await choose(['Runekin', 'Bag', 'Save', 'Save file', ['Sound', LEVELS[soundLevel()]], 'Close'], { x: 146, y: 4, w: 94, at: i, info: () => {
+      drawWindow(ctx, 4, 128, 112, 28);
+      drawText(ctx, S.name, 11, 133);
+      drawText(ctx, `Coins: ${S.coins}`, 11, 144);
+    } });
+    if (i === 0) await monstersScreen();
+    else if (i === 1) await bagScreen();
+    else if (i === 2) return saveGame();
+    else if (i === 3) return saveFile();
+    else if (i === 4) {
+      const level = await choose(LEVELS, { x: 62, y: 40, at: soundLevel() });
+      if (level >= 0) { setSound(level); sfx('confirm'); }
+    }
+    else return;
+  }
+}
+
+// Battle ----------------------------------------------------------------------------------------
+const xpPart = mon => (mon.xp - xpFor(mon.level)) / (xpFor(mon.level + 1) - xpFor(mon.level));
+const sideOf = mon => ({ ...newSide(mon), hp: mon.hp, xp: xpPart(mon), dx: 0, drop: 0, white: false, hide: true });
+const nameOf = side => (side === B.me ? '' : B.trainer ? 'Foe ' : 'Wild ') + monName(side.mon);
+
+function drawSide(side, x, y, back) {
+  if (side.hide) return;
+  let img = monSprite(side.mon.line, side.mon.stage, back);
+  if (side.white) img = silhouette(img, '#f8f8f8');
+  const h = 64 - side.drop;
+  if (h > 0) ctx.drawImage(img, 0, 0, 64, h, x + Math.round(side.dx), y + side.drop, 64, h);
+}
+function drawInfo(side, x, y, own) {
+  if (side.hide) return;
+  const max = stat(side.mon, 'hp'), lv = 'Lv' + side.mon.level, barY = y + (own ? 16 : 19);
+  drawWindow(ctx, x, y, 104, own ? 36 : 30);
+  drawText(ctx, monName(side.mon), x + 7, y + 5);
+  drawText(ctx, lv, x + 97 - textWidth(lv), y + 5);
+  drawText(ctx, 'HP', x + 7, barY - 2, '#a06820', null);
+  bar(x + 24, barY, 72, side.hp / max, hpColor(side.hp / max));
+  if (!own) return;
+  const hp = `${Math.ceil(side.hp)}/${max}`;
+  drawText(ctx, hp, x + 97 - textWidth(hp), y + 21);
+  bar(x + 8, y + 31, 88, side.xp, '#3890d8', 1);
+}
+function drawBattle() {
+  drawBattleBack(ctx, S.map);
+  if (B.showTrainer) ctx.drawImage(personSprite(B.trainer.look, 'down', 0), 168, 34, 32, 42);
+  drawSide(B.foe, 152, 12, false);
+  drawSide(B.me, 28, 50, true);
+  drawInfo(B.foe, 8, 10, false);
+  drawInfo(B.me, 130, 72, true);
+  if (B.rune) drawRune(ctx, Math.round(B.rune.x), Math.round(B.rune.y), B.rune.open);
+  drawWindow(ctx, 0, 112, 240, 48);
+}
+
+async function sendOut(side, text) {
+  const from = side === B.me ? -100 : 100;
+  side.hide = false;
+  cry(side.mon.line, side.mon.stage);
+  for (let i = 12; i >= 0; i--) { side.dx = from * i / 12; await step(); }
+  await tell(text);
+}
+async function switchIn(mon) {
+  B.me = sideOf(mon);
+  await sendOut(B.me, `Go, ${monName(mon)}!`);
+}
+
+// Moves the HP bars to the real values.
+async function drain() {
+  while ([B.me, B.foe].some(s => s.hp !== s.mon.hp)) {
+    for (const s of [B.me, B.foe]) {
+      const by = stat(s.mon, 'hp') / 40;
+      s.hp = Math.abs(s.mon.hp - s.hp) <= by ? s.mon.hp : s.hp + Math.sign(s.mon.hp - s.hp) * by;
+    }
+    await step();
+  }
+}
+
+async function attack(att, def, id) {
+  const push = att === B.me ? 1 : -1;
+  await tell(`${nameOf(att)} used ${MOVES[id].name}!`);
+  const { hit, texts } = applyMove(att, def, id);
+  if (hit) {
+    for (const dx of [4, 8, 12, 6, 0]) { att.dx = dx * push; await wait(2); }
+    sfx(effect(id, def.mon) > 1 ? 'super' : 'hit');
+    for (let i = 0; i < 16; i++) { def.white = i % 8 < 4; def.dx = i % 4 < 2 ? 2 : -2; await step(); }
+    def.white = false; def.dx = 0;
+  } else if (att.hp !== att.mon.hp) sfx('heal');
+  await drain();
+  for (const t of texts) await tell(t);
+  if (alive(def.mon)) return;
+  cry(def.mon.line, def.mon.stage, true);
+  for (; def.drop < 64; def.drop += 4) await step();
+  await tell(`${nameOf(def)} fainted!`);
+  def.hide = true;
+}
+
+async function learn(mon, id) {
+  if (mon.moves.some(m => m.id === id)) return;
+  const name = monName(mon), move = MOVES[id].name;
+  if (mon.moves.length < 4) mon.moves.push(newMove(id));
+  else {
+    await say(`${name} can learn ${move}, but it already knows four moves. Which one should it forget?`);
+    const all = [...mon.moves.map(m => m.id), id];
+    const i = await choose([...mon.moves.map(m => MOVES[m.id].name), 'Skip ' + move], { x: 120, y: 40, w: 120, back: false, info: k => {
+      const m = MOVES[all[k]];
+      const what = m.power ? `Power ${m.power}` : m.heal ? 'Restores HP' : `${m.by > 0 ? 'Raises own' : 'Lowers foe'} ${{ atk: 'attack', def: 'defense' }[m.stat]}`;
+      drawBox([m.name, what, `Hits ${m.acc}%   PP ${m.pp}`]);
+      drawText(ctx, typeName(m.type), 180, 120, TYPE_COLOR[m.type]);
+    } });
+    if (i === 4) return tell(`${name} did not learn ${move}.`);
+    await tell(`${name} forgot ${MOVES[mon.moves[i].id].name}...`);
+    mon.moves[i] = newMove(id);
+  }
+  await tell(`${name} learned ${move}!`);
+}
+
+async function gainXp(total) {
+  const give = (mon, n) => { mon.xp = Math.min(mon.xp + n, xpFor(MAX_LEVEL)); };
+  const me = B.me.mon, others = S.party.filter(m => alive(m) && m !== me), half = Math.floor(total / 2);
+  give(me, total);
+  await tell(`${monName(me)} gained ${total} XP!`);
+  await grow(me, B.me);
+  if (!others.length) return;
+  await tell(`The rest of your team gained ${half} XP each.`);
+  for (const mon of others) { give(mon, half); await grow(mon); }
+}
+// side = the Runekin's battle side if it is on screen.
+async function grow(mon, side) {
+  for (;;) {
+    if (side) for (const to = Math.min(1, xpPart(mon)); side.xp < to;) { side.xp = Math.min(to, side.xp + .025); await step(); }
+    const ids = levelUp(mon);
+    if (!ids) return;
+    if (side) { side.xp = 0; side.hp = mon.hp; }
+    sfx('level');
+    await tell(`${monName(mon)} grew to level ${mon.level}!`);
+    for (const id of ids) await learn(mon, id);
+  }
+}
+
+// Returns true if the foe is caught.
+async function throwRune() {
+  const mon = B.foe.mon, r = { x: 60, y: 90, open: false };
+  S.items.rune--;
+  await tell('You threw a RUNE!');
+  B.rune = r;
+  for (let i = 0; i <= 24; i++) { r.x = 60 + 124 * i / 24; r.y = 90 - 45 * i / 24 - Math.sin(Math.PI * i / 24) * 30; await step(); }
+  r.open = true; B.foe.white = true;
+  await wait(12);
+  r.open = false; B.foe.white = false; B.foe.hide = true;
+  while (r.y < 70) { r.y += 2; await step(); }
+  const caught = Math.random() < catchChance(mon);
+  for (let shakes = caught ? 3 : Math.floor(Math.random() * 3); shakes > 0; shakes--) {
+    await wait(16);
+    sfx('cursor');
+    for (const dx of [-2, -3, -2, 0, 2, 3, 2, 0]) { r.x = 184 + dx; await wait(2); }
+  }
+  await wait(16);
+  if (!caught) {
+    B.rune = null; B.foe.hide = false;
+    cry(mon.line, mon.stage);
+    await tell(`${monName(mon)} broke free!`);
+    return false;
+  }
+  sfx('catch');
+  await say(`${monName(mon)} is bound to you!`);
+  await gainXp(xpYield(mon, false));
+  if (S.party.length < 6) {
+    S.party.push(mon);
+    await say(`${monName(mon)} joined your team.`);
+  } else {
+    healMon(mon);
+    S.box.push(mon);
+    await say(`Your team is full, so ${monName(mon)} went to storage at the REST HOUSE.`);
+  }
+  return true;
+}
+
+async function pickFighter(back) {
+  for (;;) {
+    const mon = S.party[await pickMon(S.party, { back })];
+    if (!mon) return null;
+    if (!alive(mon)) await say(`${monName(mon)} has no energy left to fight.`);
+    else if (mon === B.me.mon) await say(`${monName(mon)} is already fighting.`);
+    else return mon;
+  }
+}
+
+async function pickMove(mon) {
+  const i = await choose(mon.moves.map(m => MOVES[m.id].name), { y: 112, w: 112, dy: 10, at: B.me.lastMove, info: k => {
+    const m = mon.moves[k], move = MOVES[m.id], eff = effect(m.id, B.foe.mon);
+    drawWindow(ctx, 112, 112, 128, 48);
+    drawText(ctx, typeName(move.type), 120, 119, TYPE_COLOR[move.type]);
+    drawText(ctx, `PP ${m.pp}/${move.pp}`, 120, 131, m.pp ? undefined : '#c83828');
+    const [text, color] = !move.power ? ['Support move'] : eff > 1 ? ['Strong against foe', '#288038'] : eff < 1 ? ['Weak against foe', '#c83828'] : ['Normal damage'];
+    drawText(ctx, text, 120, 143, color);
+  } });
+  if (i >= 0) B.me.lastMove = i;
+  return mon.moves[i];
+}
+
+// Returns { move } to attack, { end } to leave the battle, or {} when the turn went on something else.
+async function playerTurn() {
+  const mon = B.me.mon;
+  for (let at = 0; ;) {
+    at = await layer(() => drawBox(wrap(`What will ${monName(mon)} do?`, 104)),
+      () => choose(['Fight', 'Bag', 'Runekin', 'Run'], { x: 118, y: 112, w: 122, h: 48, dy: 20, cols: 2, at, back: false }));
+    if (at === 0) {
+      if (!usable(mon).length) { await tell(`${monName(mon)} has no PP left!`); return { move: 'flail' }; }
+      const slot = await pickMove(mon);
+      if (slot?.pp) return { move: slot.id };
+      if (slot) await tell('No PP left for that move!');
+    } else if (at === 1) {
+      const id = await pickItem();
+      if (id === 'salve' && await useSalve()) { await drain(); return {}; }
+      if (id !== 'rune') continue;
+      if (B.trainer) await tell("You cannot bind another trainer's Runekin!");
+      else if (S.party.length === 6 && S.box.length >= MAX_BOX) await tell('Your team and storage are both full!');
+      else return await throwRune() ? { end: 'caught' } : {};
+    } else if (at === 2) {
+      const next = await pickFighter(true);
+      if (!next) continue;
+      await tell(`${monName(mon)}, come back!`);
+      await switchIn(next);
+      return {};
+    } else if (B.trainer) await tell('You cannot run from a trainer battle!');
+    else if (stat(mon, 'spd') >= stat(B.foe.mon, 'spd') || Math.random() < .6) { await tell('You got away safely!'); return { end: 'ran' }; }
+    else { await tell('You could not get away!'); return {}; }
+  }
+}
+
+async function battle(foes) {
+  const { trainer } = B, foeMove = () => chooseMove(B.foe, B.me, !!trainer);
+  const foeEnters = () => sendOut(B.foe, trainer ? `${trainer.name} sent out ${monName(B.foe.mon)}!` : `A wild ${monName(B.foe.mon)} appeared!`);
+  if (trainer) { await tell(`${trainer.name} wants to battle!`); B.showTrainer = false; }
+  await foeEnters();
+  await switchIn(B.me.mon);
+  for (let f = 0; ;) {
+    const { move, end } = await playerTurn();
+    if (end) return end;
+    if (move) {
+      const reply = foeMove(), turns = [[B.me, B.foe, move], [B.foe, B.me, reply]];
+      if (!goesFirst(B.me, move, B.foe, reply)) turns.reverse();
+      for (const [a, d, id] of turns) if (alive(a.mon) && alive(d.mon)) await attack(a, d, id);
+    } else await attack(B.foe, B.me, foeMove());
+    if (!alive(B.foe.mon)) {
+      await gainXp(xpYield(B.foe.mon, !!trainer));
+      if (++f === foes.length) break;
+      B.foe = sideOf(foes[f]);
+      await foeEnters();
+    } else if (!alive(B.me.mon)) {
+      if (!S.party.some(alive)) return 'lost';
+      await switchIn(await pickFighter(false));
+    }
+  }
+  if (trainer) {
+    B.showTrainer = true;
+    await speak(trainer.id, `${trainer.name}: ${trainer.lose}`);
+    S.coins = Math.min(MAX_COINS, S.coins + trainer.coins);
+    await say(`You won ${trainer.coins} coins!`);
+  }
+  return 'won';
+}
+
+// Runs a whole battle with its transitions. Returns false if the player lost.
+async function fight(foes, trainer = null) {
+  B = { trainer, showTrainer: !!trainer, me: sideOf(S.party.find(alive)), foe: sideOf(foes[0]), rune: null };
+  bannerEnd = 0;
+  for (let i = 0; i < 2; i++) { await fadeTo(.6, 6); await fadeTo(0, 6); }
+  await fadeTo(1);
+  view = drawBattle;
+  await fadeTo(0);
+  const result = await battle(foes), lost = result === 'lost';
+  if (lost) await say('All your Runekin have fainted! You hurry back to the REST HOUSE...');
+  await fadeTo(1);
+  B = null;
+  if (result === 'won' || result === 'caught') for (const mon of S.party) while (canEvolve(mon)) await evolution(mon);
+  view = drawWorld;
+  grace = 5;
+  if (lost) {
+    S.party.forEach(healMon);
+    enterMap('rest', 5, 4, 'up');
+  }
+  await fadeTo(0);
+  if (lost) await say('You made it back safely, and your Runekin are fully rested. Try again when you are ready!');
+  return !lost;
+}
+
+async function evolution(mon) {
+  const before = monName(mon), from = monSprite(mon.line, mon.stage), to = monSprite(mon.line, mon.stage + 1);
+  let img = from;
+  view = () => {
+    ctx.fillStyle = '#283050'; ctx.fillRect(0, 0, 240, 160);
+    ctx.fillStyle = '#38446c'; ctx.fillRect(0, 34, 240, 56);
+    ctx.drawImage(img, 88, 28);
+    drawWindow(ctx, 0, 112, 240, 48);
+  };
+  await fadeTo(0);
+  cry(mon.line, mon.stage);
+  await tell(`What? ${before} is changing!`);
+  for (let gap = 22; gap > 2; gap -= 2) {
+    img = silhouette(from, '#f8f8f8'); await wait(gap);
+    img = silhouette(to, '#f8f8f8'); await wait(gap);
+  }
+  evolve(mon);
+  img = to;
+  sfx('evolve');
+  await wait(60);
+  cry(mon.line, mon.stage);
+  await say(`${before} evolved into ${monName(mon)}!`);
+  await fadeTo(1);
+}
+
+// Title and start -------------------------------------------------------------------------------
+// Resolves to the game state to play.
+async function title() {
+  const logo = makeCanvas(textWidth('WILDRUNE') + 1, 9);
+  drawText(logo.getContext('2d'), 'WILDRUNE', 0, 0, '#f8d860', '#a03820');
+  view = () => {
+    drawBattleBack(ctx, 'town');
+    ctx.fillStyle = '#203048'; ctx.fillRect(0, 112, 240, 48);
+    ctx.drawImage(logo, 120 - logo.width * 2, 8, logo.width * 4, 36);
+    Object.keys(LINES).forEach((l, i) => ctx.drawImage(monSprite(l, 0), i * 44, 48));
+  };
+  for (let warned = false; ;) {
+    const text = stored(SAVE_KEY);
+    let save = null;
+    if (text !== null) try { save = readSave(text); } catch (e) {
+      if (!warned) await say(`The save in this browser cannot be used. ${e.message} It was left as it is.`);
+      warned = true;
+    }
+    const options = [...(save ? [['Continue', save.name]] : []), 'New game', 'Load save file'];
+    const choice = options[await choose(options, { x: 54, y: 114, w: 132, back: false })];
+    if (Array.isArray(choice)) return save;
+    if (choice === 'New game') {
+      if (text === null || await ask('Start a new game? Your old save is kept until you save over it.') === 0) return newGame();
+    } else {
+      const loaded = await loadFile();
+      if (loaded) return loaded;
+    }
+  }
+}
+
+// Opening scene, shown once per new game. Script: CONTRACT.md.
+async function opening() {
+  const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let t = 0, shake = 0;
+  view = () => {
+    drawOpening(ctx, t);
+    if (shake > 0 && !still) ctx.drawImage(ctx.canvas, tick % 4 < 2 ? 2 : -2, tick % 6 < 3 ? 1 : -1);
+  };
+  fade = 0;
+  for (; t < OPENING.length - 1; t++) {
+    if (OPENING.roars.includes(t)) { roar(); shake = 90; }
+    if (OPENING.fire.includes(t)) { fire(); shake = 60; }
+    shake--;
+    await step();
+    if (take('ok') || take('back') || takeClick()) break;
+  }
+  await fadeTo(1, 20);
+
+  let legend = false;
+  view = () => {
+    drawIntroBack(ctx);
+    if (legend) ctx.drawImage(legendSprite(), 130, 16);
+    const p = professorSprite(talking && tick % 12 < 6, blinking());
+    ctx.drawImage(p, legend ? 30 : Math.round(120 - p.width / 2), 112 - p.height);
+  };
+  await fadeTo(0, 20);
+  await say('Ah... you saw it too.');
+  legend = true;
+  await say('That was IGNAROK. It is a RUNEKIN.');
+  await say('Runekin are living legends, born from ancient runes.');
+  legend = false;
+  await say(await ask('Do you want to be the very best?') === 0 ? 'Good. I can see the fire in you.' : "Honest. I like that. Let's see if the road changes your mind.");
+  do S.name = await enterName(); while (await ask(`So you are ${S.name}?`) !== 0);
+  await say(`Welcome to DARKSASIA, ${S.name}!`);
+  await say('A world of forests, deserts and neon cities, where you must capture all of the RUNEKIN.');
+  await say('Come and find me in my LAB.');
+}
+
+async function enterName() {
+  const ok = { x: 92, y: 84, w: 56, h: 20 };
+  typing = '';
+  await layer(() => {
+    drawBox(['What is your name?', 'Type it, then press Enter or click OK.']);
+    drawWindow(ctx, 70, 56, 100, 24);
+    drawText(ctx, typing + (tick % 40 < 24 ? '_' : ''), 80, 64);
+    drawWindow(ctx, ok.x, ok.y, ok.w, ok.h);
+    drawText(ctx, 'OK', ok.x + 28 - Math.round(textWidth('OK') / 2), ok.y + 6);
+  }, async () => {
+    for (;;) {
+      await step();
+      const c = takeClick();
+      if (take('ok') || (c && c.x >= ok.x && c.x < ok.x + ok.w && c.y >= ok.y && c.y < ok.y + ok.h)) return sfx('confirm');
+    }
+  });
+  const name = typing.trim() || 'Kai';
+  typing = null;
+  return name;
+}
+
+async function main() {
+  S = await title();
+  await fadeTo(1);
+  if (!S.name) { await opening(); await fadeTo(1); }
+  enterMap(S.map, S.x, S.y, S.dir);
+  view = drawWorld;
+  await fadeTo(0);
+  await world();
+}
+
+function resize() {
+  const c = ctx.canvas, scale = Math.max(1, Math.min(innerWidth / 240, (innerHeight - document.getElementById('help').offsetHeight) / 160));
+  c.style.width = 240 * scale + 'px';
+  c.style.height = 160 * scale + 'px';
+}
+
+if (typeof document !== 'undefined') {
+  ctx = document.getElementById('screen').getContext('2d');
+  ctx.imageSmoothingEnabled = false;
+  addEventListener('resize', resize);
+  resize();
+  addEventListener('keydown', e => {
+    const key = e.key.toLowerCase();
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (typing !== null) {
+      if (key === 'enter') { if (!e.repeat) pressed = key; }
+      else if (key === 'backspace') typing = typing.slice(0, -1);
+      else if (!/^[ -~]$/.test(e.key)) return;
+      else if (typing.length < 10) typing += e.key;
+      return e.preventDefault();
+    }
+    if (!USED.has(key)) return;
+    e.preventDefault();
+    if (e.repeat) return;
+    wakeSound();
+    if (key === 'm') { setSound(muted ? volume : 0); return showBanner(muted ? 'Sound off' : 'Sound on'); }
+    held.add(key);
+    pressed = key;
+  });
+  addEventListener('keyup', e => held.delete(e.key.toLowerCase()));
+  const toScreen = e => {
+    const r = ctx.canvas.getBoundingClientRect();
+    return { x: (e.clientX - r.left) * 240 / r.width, y: (e.clientY - r.top) * 160 / r.height };
+  };
+  ctx.canvas.addEventListener('click', e => { wakeSound(); clicked = toScreen(e); });
+  ctx.canvas.addEventListener('mousemove', e => { hover = toScreen(e); });
+  ctx.canvas.addEventListener('wheel', e => { // scrolls long lists
+    if (!layers.length) return;
+    e.preventDefault();
+    pressed = e.deltaY > 0 ? 'arrowdown' : 'arrowup';
+  }, { passive: false });
+  addEventListener('blur', () => held.clear());
+  requestAnimationFrame(t => { last = t; frame(t); });
+  main();
+}
