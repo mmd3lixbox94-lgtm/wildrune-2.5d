@@ -106,11 +106,11 @@ function frame(t) {
 
 function draw() {
   view();
-  for (const l of layers) l();
   if (tick < bannerEnd) {
     drawWindow(ctx, 4, 4, textWidth(banner) + 16, 18);
     drawText(ctx, banner, 12, 9);
   }
+  for (const l of layers) l();
   if (fade > 0) {
     ctx.globalAlpha = fade; ctx.fillStyle = fadeColor;
     ctx.fillRect(0, 0, 240, 160);
@@ -271,8 +271,8 @@ const pickMon = (list, opts) => choose(list.map(monName), { w: 88, h: 160, dy: 2
     drawText(ctx, 'Lv' + m.level, 13, y, '#606068');
     bar(42, y + 3, 38, part, hpColor(part));
   });
-  if (opts?.back !== false) drawText(ctx, '< Back', 7, 149, '#707078', null);
-  if (list.length > 6) drawText(ctx, `${i + 1}/${list.length}`, 81 - textWidth(`${i + 1}/${list.length}`), 149, '#707078', null);
+  if (opts?.back !== false) drawText(ctx, '< Back', 7, 147, '#707078', null);
+  if (list.length > 6) drawText(ctx, `${i + 1}/${list.length}`, 81 - textWidth(`${i + 1}/${list.length}`), 147, '#707078', null);
   drawMon(list[i]);
 } });
 
@@ -869,7 +869,7 @@ async function pickFighter(back) {
 }
 
 async function pickMove(mon) {
-  const i = await choose(mon.moves.map(m => MOVES[m.id].name), { y: 112, w: 112, dy: 10, at: B.me.lastMove, info: k => {
+  const i = await choose(mon.moves.map(m => MOVES[m.id].name), { y: 112, w: 112, h: 48, dy: 10, at: B.me.lastMove, info: k => {
     const m = mon.moves[k], move = MOVES[m.id], eff = effect(m.id, B.foe.mon);
     drawWindow(ctx, 112, 112, 128, 48);
     drawText(ctx, typeName(move.type), 120, 119, TYPE_COLOR[move.type]);
@@ -1093,7 +1093,9 @@ async function main() {
 }
 
 function resize() {
-  const c = ctx.canvas, scale = Math.max(1, Math.min(innerWidth / 240, (innerHeight - document.getElementById('help').offsetHeight) / 160));
+  const c = ctx.canvas, help = document.getElementById('help').offsetHeight;
+  const room = innerHeight - (help < innerHeight * .15 ? help : 0); // in a short window the controls move below the fold
+  const scale = Math.max(1, Math.min(innerWidth / 240, room / 160));
   c.style.width = 240 * scale + 'px';
   c.style.height = 160 * scale + 'px';
 }

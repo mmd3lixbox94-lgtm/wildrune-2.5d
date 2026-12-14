@@ -1,6 +1,6 @@
 // All Wildrune artwork, painted in code. Only the names in this destructuring are global.
 const { makeCanvas, drawText, textWidth, drawWindow, monSprite, silhouette, personSprite, PLAYER_LOOK, drawGround, drawObject,
-  drawGrassFront, drawBuilding, drawBattleBack, drawRune, OPENING, drawOpening, legendSprite, drawIntroBack, professorSprite } = (() => {
+  drawGrassFront, drawBuilding, drawBattleBack, drawRune, PAINT } = (() => {
 
 const makeCanvas = (w, h) => Object.assign(document.createElement('canvas'), { width: w, height: h });
 const cache = {};
@@ -19,16 +19,17 @@ const ramp = color => cached('ramp' + color, () => {
 });
 const solid = color => cached('solid' + color, () => Array(5).fill(rgb(color)));
 
+const SHADOW = Array(5).fill([24, 24, 64, 84]); // see-through ink for shadows under people
 function paint(w, h, art, mirrored = false, scale = 1, offset = 0) {
   W = w; H = h; flip = mirrored; zoom = scale; left = offset; ink = Array(w * h).fill(null); tone = new Uint8Array(w * h); last = null;
   art();
   const canvas = makeCanvas(w, h), ctx = canvas.getContext('2d'), img = ctx.createImageData(w, h);
-  const empty = (x, y) => x < 0 || y < 0 || x >= w || y >= h || !ink[y * w + x];
+  const empty = (x, y) => x < 0 || y < 0 || x >= w || y >= h || !ink[y * w + x] || ink[y * w + x] === SHADOW;
   ink.forEach((r, i) => {
     if (!r) return;
     const x = i % w, y = i / w | 0;
     const outer = tone[i] === 1 && (empty(x - 1, y) || empty(x + 1, y) || empty(x, y - 1) || empty(x, y + 1));
-    img.data.set([...r[outer ? 0 : tone[i]], 255], i * 4);
+    img.data.set([...r[outer ? 0 : tone[i]], 255].slice(0, 4), i * 4);
   });
   ctx.putImageData(img, 0, 0);
   return canvas;
@@ -443,8 +444,7 @@ const MONSTERS = {
       add(CRAG, pg(4, 44, 16, 40, 20, 50, 18, 61, 2, 61)); seam(7, 60, 8, 55); seam(13, 60, 13, 55);
       add(MAW, pg(3, 30, 36, 30, 34, 46, 8, 46));
       add(ROCK, pg(5, 40, 36, 38, 38, 44, 32, 51, 10, 51, 3, 46));
-      [7, 14, 21, 28].forEach(x => flat(SNOW, pg(x, 42, x + 3, 34, x + 6, 42)));
-      add(ROCK, pg(8, 17, 26, 13, 37, 21, 39, 33, 28, 35, 3, 35, 2, 27)); seam(26, 14, 24, 20); [5, 12, 19, 26].forEach(x => flat(WHITE, pg(x, 33, x + 6, 33, x + 3, 40)));
+      add(ROCK, pg(8, 17, 26, 13, 37, 21, 39, 33, 28, 35, 3, 35, 2, 27)); seam(26, 14, 24, 20); [5, 12, 19, 26].forEach(x => flat(WHITE, pg(x, 34, x + 6, 34, x + 3, 41)));
       fierce(19, 23, '#20c8b8'); fierce(5, 23, '#20c8b8', true);
     },
     b => {
@@ -517,139 +517,259 @@ function drawWindow(ctx, x, y, w, h) {
 
 // ---------- people ----------
 const PLAYER_LOOK = { hair: '#8c4a2c', shirt: '#2c9c94', pants: '#4c4468', hat: '#f0b038' };
-// k outline, h hair, c hat, s skin, e eye, t shirt, p trousers, o shoe; capitals are the shaded tone
+// k outline, h hair, c hat, s skin, e eye, w eye white, t shirt, p trousers, o shoe; capitals are shaded, i/u/d/q are lit hair, shirt, trousers, hat
 const HEAD = {
-  down: ['.....kkkkkk.....', '...kkhhhhhhkk...', '..khhhhhhhhhhk..', '..khhhhhhhhhHk..', '..khhhhhhhhhHk..', '..khshhshhshHk..', '..khsssssssshk..',
-    '..kssessssessk..', '..kSsessssesSk..', '...ksssssssSk...', '....kksssSkk....'],
-  up: ['.....kkkkkk.....', '...kkhhhhhhkk...', '..khhhhhhhhhhk..', '..khhhhhhhhhHk..', '..khhhhhhhhhHk..', '..khhhhhhhhhHk..', '..khhhhhhhhHHk..',
-    '..khhhhhhhhHHk..', '..kshhhhhhHHsk..', '...khHhHhHHHk...', '....kkHHHHkk....'],
-  left: ['.....kkkkkk.....', '...kkhhhhhhkk...', '..khhhhhhhhhhk..', '..khhhhhhhhhHk..', '..khhhhhhhhhHk..', '..khshhhhhhhHk..', '..kssssshshhHk..',
-    '..ksessssshHHk..', '..ksesssSshHHk..', '...ksssssSsHk...', '....kksssSkk....'],
+  down: ['.....kkkkkk.....', '...kkiihhhhkk...', '..khiihhhhhhHk..', '.khiihhhhhhhhHk.', '.khhhhhhhhhhhHk.', '.khhshhsshhshHk.', '.khsssssssssSHk.',
+    '.ksswessssewsSk.', '..kswessssewSk..', '..ksssssssssSk..', '...kksssssSkk...'],
+  up: ['.....kkkkkk.....', '...kkiihhhhkk...', '..khiihhhhhhHk..', '.khiihhhhhhhhHk.', '.khihhhhhhhhhHk.', '.khhhhhhhhhhhHk.', '.khhhhhhhhhhHHk.',
+    '.kshhhhhhhhHHsk.', '..khhhhhhhHHHk..', '..khHhhHhhHHHk..', '...kkHHkHHHkk...'],
+  left: ['.....kkkkkk.....', '...kkiihhhhkk...', '..khiihhhhhhHk..', '.khiihhhhhhhhHk.', '.khhhhhhhhhhhHk.', '.khhshhshhhhhHk.', '..kssssshshhHHk.',
+    '..kwessssSshHHk.', '..kwesssssshHHk.', '..kssssssssHHk..', '...kkssssSkkk...'],
 };
 const BODY = {
-  down: ['...kttttttttk...', '..kttttttttTTk..', '..kstttttttTsk..', '..kskttttTTksk..', '...kkttttTTkk...'],
-  up: ['...kttttttttk...', '..kttttttttTTk..', '..ksttttttTTsk..', '..kskttttTTksk..', '...kkttttTTkk...'],
-  left: ['.....ktttttk....', '....ktttttTTk...', '....ktttTTTTk...', '....ktttssTTk...', '.....kttssTk....'],
+  down: ['...kuuttttTTk...', '..ktuttttttTTk..', '..kstkttttkTsk..', '..kskuttttTksk..', '...kkttttTTkk...'],
+  up: ['...kuuttttTTk...', '..ktuttttttTTk..', '..kstkttttkTsk..', '..kskuttttTksk..', '...kkttttTTkk...'],
+  left: ['....kuutttTk....', '....kuttttTTk...', '....kttktTkTk...', '....kttkssTTk...', '.....ktkkTTk....'],
 };
 const LEGS = {
-  front: [['....kppppPPk....', '....kppkkPPk....', '....kppkkPPk....', '....kookkook....', '....kkkkkkkk....'],
-    ['....kppppPPk....', '....kppkkPPk....', '....kookkPPk....', '....kkkkkook....', '........kkkk....']],
-  left: [['.....kppPPPk....', '.....kppPPk.....', '.....kppPPk.....', '....kooooOk.....', '....kkkkkkk.....'],
-    ['.....kppPPPk....', '....kpppkPPPk...', '...kppkk.kPPPk..', '..kook....kook..', '..kkk......kkk..'],
-    ['.....kPPpppk....', '....kPPPkpppk...', '...kPPkk.kpppk..', '..kook....kook..', '..kkk......kkk..']],
+  front: [['....kdppPPPk....', '....kdpkkPPk....', '....kppkkPPk....', '....kookkoOk....', '....kkkkkkkk....'],
+    ['....kdppPPPk....', '....kdpkkPPk....', '....kookkPPk....', '.....kk.koOk....', '........kkkk....']],
+  left: [['.....kdppPPk....', '.....kdpPPk.....', '.....kdpPPk.....', '....kooooOk.....', '....kkkkkkk.....'],
+    ['.....kdppPPk....', '....kdppkPPPk...', '...kdpkk.kPPPk..', '..kook....kOOk..', '..kkk......kkk..'],
+    ['.....kPPpppk....', '....kPPPkdppk...', '...kPPkk.kdppk..', '..kOOk....kook..', '..kkk......kkk..']],
 };
-const BRIM = { down: '..kCCCCCCCCCCk..', up: '..kccccccccCCk..', left: 'kCCCCCCcccccCk..' };
+const CAP = { down: ['.....kkkkkk.....', '...kkqqcccckk...', '..kcqqccccccCk..', '.kcqqccccccccCk.', '.kccccccccccCCk.', '.kCCCCCCCCCCCCk.'],
+  up: ['.....kkkkkk.....', '...kkqqcccckk...', '..kcqqccccccCk..', '.kcqqccccccccCk.', '.kccccccccccCCk.', '.kccccccccccCCk.'],
+  left: ['.....kkkkkk.....', '...kkqqcccckk...', '..kcqqccccccCk..', '.kcqqccccccccCk.', 'kkccccccccccCCk.', 'kCCCCCCCccccCCk.'] };
+const LONG = { down: ['.kh..........Hk.', '.kh..........Hk.', '.kh..........Hk.', '.khhk......kHHk.', '..kk........kk..'], up: ['.khhhhhhhhhHHHk.', '.khhhhhhhhhHHHk.', '.khhhhhhhhhHHHk.', '..khhHhhHhHHHk..', '...kkkkkkkkkk...'],
+  left: ['.........hhHHHk.', '.........hhHHHk.', '.........hHHHHk.', '.........khHHk..', '..........kkk...'] };
 const mirrorRows = rows => rows.map(r => [...r].reverse().join(''));
 function personSprite(look, dir, step) {
-  return cached(`person${Object.values(look)}${dir}${step}`, () => {
+  return cached(`person${Object.entries(look)}${dir}${step}`, () => {
     const side = dir === 'left' || dir === 'right', d = dir === 'right' ? 'left' : dir;
-    const head = look.hat ? HEAD[d].map((r, i) => i < 5 ? r.replace(/h/g, 'c').replace(/H/g, 'C') : i === 5 ? BRIM[d] : r) : HEAD[d];
+    const head = look.hat ? [...CAP[d], ...HEAD[d].slice(6)] : HEAD[d];
     const legs = side ? LEGS.left[step] : step === 2 ? mirrorRows(LEGS.front[1]) : LEGS.front[step];
-    const tones = { k: '#282030', e: '#282030', s: '#fcd4ac', S: '#e8a888', o: '#685048', O: '#483430' };
-    [['h', 'H', look.hair], ['t', 'T', look.shirt], ['p', 'P', look.pants], ['c', 'C', look.hat || look.hair]].forEach(([lit, dim, c]) => { tones[lit] = c; tones[dim] = hex(ramp(c)[2]); });
+    const tones = { k: '#2c2030', e: '#2c2030', w: '#ffffff', s: '#fcd8b0', S: '#e8a888', o: '#7c5848', O: '#583c3c' };
+    [['i', 'h', 'H', look.hair], ['u', 't', 'T', look.shirt], ['d', 'p', 'P', look.pants], ['q', 'c', 'C', look.hat || look.hair]].forEach(([lit, base, dark, c]) => { const r = ramp(c).map(hex); tones[lit] = r[4]; tones[base] = c; tones[dark] = r[2]; });
     return paint(16, 21, () => {
+      where([el(7.5, 18.4, 6, 1.8)], i => { ink[i] = SHADOW; tone[i] = 3; });
       stamp(0, 0, [...head, ...BODY[d], ...legs], tones);
+      if (look.long) stamp(0, 8, LONG[d], tones);
       if (dir === 'up') return;
-      if (look.beard) stamp(0, 9, side ? ['...hhshhh', '....hhhhH'] : ['....hhssssHH', '.....hhhhHH'], tones);
-      if (look.glasses) stamp(0, 6, side ? ['...kkk', '...GeGkkkk', '...kkk'] : ['....kkk..kkk', '....GeGkkGeG', '....kkk..kkk'], { k: '#282030', e: '#282030', G: '#d8f0fc' });
+      if (look.beard) stamp(0, 9, side ? ['...hhshhh', '....hhhhH'] : ['...hhhsssshHH', '.....hhhhhH'], tones);
+      if (look.glasses) stamp(0, 7, side ? ['..GeGkkkk', '..kkk'] : ['...kGeGkkGeGk', '....kkk..kkk'], { ...tones, G: '#c8e8f8' });
     }, dir === 'right');
   });
 }
 
 // ---------- tiles ----------
-const speckle = (seed, n, art) => { for (let i = 0; i < n; i++) { seed = seed * 1103515245 + 12345 & 0x7fffffff; art(seed >> 8 & 15, seed >> 16 & 15); } };
-const grass = () => {
-  box('#78cc58', 0, 0, 16, 16);
-  [[2, 3], [10, 1], [6, 9], [13, 11], [1, 13]].forEach(([x, y]) => px('#60b84c', x, y, x + 1, y + 1, x + 2, y));
-  px('#98e070', 7, 5, 12, 7, 3, 11, 14, 4, 9, 14);
+// Ground is painted pixel by pixel from the tile, its eight neighbours and its position, then cached.
+const hash = (x, y) => { let h = x * 374761393 + y * 668265263 | 0; h = Math.imul(h ^ h >>> 13, 1274126177); return (h ^ h >>> 16) >>> 1; };
+const noise = (x, y) => { // smooth, repeats every 128px
+  const i = x >> 4, j = y >> 4, u = ease((x & 15) / 16), v = ease((y & 15) / 16), at = (a, b) => hash((i + a & 7) + 40, (j + b & 7) + 90) % 1000 / 1000;
+  return (at(0, 0) * (1 - u) + at(1, 0) * u) * (1 - v) + (at(0, 1) * (1 - u) + at(1, 1) * u) * v;
 };
-const cosy = theme => theme === 'rest' || theme === 'home' || theme === 'hut'; // warm interiors; the lab is cool, the gym is rock
-const floor = theme => {
-  if (theme === 'gym') { box('#c0b098', 0, 0, 16, 16); line('#d8ccb4', 0, 15, 0, 0, 15, 0); line('#9c8c74', 0, 15, 15, 15, 15, 0); px('#ac9c80', 4, 5, 5, 6, 11, 10, 12, 10); return; }
-  const [base, light, dark] = cosy(theme) ? ['#f4dcc0', '#fcecd8', '#e4c4a4'] : ['#dce4e8', '#f0f4f4', '#c4d0d8'];
-  box(base, 0, 0, 16, 16); box(light, 0, 0, 8, 8); box(light, 8, 8, 8, 8); line(dark, 0, 7, 15, 7); line(dark, 0, 15, 15, 15);
+const ease = v => v * v * (3 - 2 * v);
+const WOBBLE = [0, 0, .3, .9, 1.6, 2.2, 2.2, 1.6, .8, .5, .9, 1.4, 1.4, .9, .4, 0]; // repeats every 16px, so it lines up between tiles
+const KIN = { p: 'pDC', '#': '#C', C: '#C', B: 'BD', D: 'BD' }; // tiles that join without an edge
+const TALL = 'BD#CWst'; // tiles that throw a shadow on the ground beside them
+const dim = (...masks) => where(masks, i => { if (ink[i]) ink[i] = solid(hex(mix(ink[i][tone[i]], [24, 24, 80], .27))); }); // cast shadow
+const each = fn => { for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) { const c = fn(x, y); if (c) px(c, x, y); } };
+const blade = (x, y) => {
+  px('#2c7c48', x + 2, y + 4, x + 2, y + 5, x + 2, y + 6, x + 1, y + 6, x - 1, y + 6, x, y + 6); px('#4cb050', x, y + 2, x, y + 3, x, y + 4, x, y + 5, x + 1, y + 2, x + 1, y + 3, x + 1, y + 4, x + 1, y + 5, x + 2, y + 3, x - 1, y + 5);
+  px('#b4f080', x, y, x, y + 1, x - 1, y + 3, x - 1, y + 4); px('#7cd45c', x + 1, y + 1, x + 2, y + 2);
 };
-const rock = theme => {
-  const c = theme === 'cave' ? '#80708c' : '#b89470';
-  const [, , dark, , light] = ramp(c).map(hex);
-  box(dark, 0, 0, 16, 16); flat(c, pg(0, 3, 3, 0, 12, 0, 16, 3, 16, 10, 12, 13, 4, 13, 0, 10)); flat(light, pg(2, 4, 4, 1, 11, 1, 8, 4, 4, 6, 3, 8));
-  line(dark, 12, 2, 10, 6, 13, 9); line(dark, 5, 12, 6, 9); line(hex(mix(rgb(dark), [30, 16, 48], .4)), 1, 14, 5, 15, 11, 15, 15, 13);
-};
-function blade(x, y) { // one tuft; x wraps so the tile repeats
-  const at = (c, ...p) => { for (let i = 0; i < p.length; i += 2) px(c, x + p[i] & 15, y + p[i + 1]); };
-  at('#2c7c40', 2, 4, 2, 5, 2, 6, 1, 6); at('#50b050', 0, 2, 0, 3, 0, 4, 0, 5, 1, 2, 1, 3, 1, 4, 1, 5, 2, 3, -1, 5, 0, 6); at('#a8ec78', 0, 0, 0, 1, -1, 3, -1, 4); at('#78cc58', 1, 1, 2, 2);
+const flower = (x, y, c, sway = 0) => { px('#3c9444', x, y + 2, x + 1, y + 3); px(c, x - 1 + sway, y, x + 1 + sway, y, x + sway, y - 1, x + sway, y + 1); px('#f8b030', x + sway, y); };
+
+function grass(t) {
+  each((x, y) => { const n = noise(t.x * 16 + x, t.y * 16 + y) + (x + y & 1) * .03; return n > .63 ? '#72c654' : n < .3 ? '#86d45e' : '#7ccc58'; });
+  for (let i = t.h % 4; i < 5; i++) {
+    const r = hash(t.h & 1023, i), x = r % 13 + 1, y = (r >> 8) % 12 + 2;
+    px('#54ac48', x - 1, y - 1, x, y, x + 1, y - 1); if (i % 2) px('#a4e878', x + 1, y - 2);
+  }
+  const k = t.h % 23, x = 4 + t.h % 8, y = 5 + (t.h >> 5) % 6;
+  if (k === 3) { px('#58a850', x, y + 2, x + 1, y + 2, x + 2, y + 2, x + 3, y + 2); px('#b8b0a8', x, y + 1, x + 1, y, x + 1, y + 1, x + 2, y + 1); px('#e8e4d8', x + 1, y); }
+  if (k === 7) [[0, 0], [4, 2], [1, 5]].forEach(([a, b]) => px('#48a048', x + a, y + b, x + a - 1, y + b + 1, x + a + 1, y + b + 1, x + a, y + b + 2));
+  if (k === 11) flower(x, y, ['#f8f8f8', '#f8e068', '#f0a0c0'][t.h % 3]);
+  if (k === 15) blade(x, y);
 }
-const GROUNDS = {
-  ',': sway => {
-    grass();
-    [[3, 4, '#f05858'], [11, 3, '#f8e050'], [6, 11, '#f8f8f8'], [13, 12, '#f05858']].forEach(([x, y, c]) => { px('#409040', x, y + 2, x + 1, y + 3); px(c, x - 1 + sway, y, x + 1 + sway, y, x + sway, y - 1, x + sway, y + 1); px('#f0a030', x + sway, y); });
+function caveFloor(t) {
+  each((x, y) => { const n = noise(t.x * 16 + x, t.y * 16 + y) + (x + y & 1) * .03; return n > .62 ? '#b09e9c' : n < .3 ? '#c0b0a8' : '#b8a6a2'; });
+  for (let i = t.h % 4; i < 4; i++) { const r = hash(t.h & 1023, i), x = r % 13 + 1, y = (r >> 8) % 13 + 1; px('#98848c', x, y + 1, x + 1, y + 1); px('#d4c6bc', x, y); }
+  if (t.h % 17 === 5) { px('#8c7884', 5, 9, 6, 9, 7, 9, 8, 9, 9, 8); px('#cfc0ba', 6, 7, 7, 7, 5, 8, 6, 8, 7, 8, 8, 8); }
+}
+const cosy = theme => theme === 'rest' || theme === 'home' || theme === 'hut'; // warm interiors; the lab is cool, the gym is stone
+function floor(t) {
+  const [base, light, dark] = t.theme === 'gym' ? ['#b4a48c', '#c4b49c', '#98886f'] : cosy(t.theme) ? ['#e0ac78', '#ecbc88', '#c48c5c'] : ['#dce4e8', '#ecf2f4', '#c0ccd6'];
+  if (cosy(t.theme)) each((x, y) => y % 4 === 3 ? dark : x === (t.h + (y >> 2) * 7 & 15) ? dark : (hash(y >> 2, t.h & 63) & 3) === 0 ? light : y % 4 === 0 ? light : base); // boards
+  else each((x, y) => x === 15 || y === 15 ? dark : x === 0 || y === 0 ? light : (t.x + t.y) % 2 ? base : light);
+  if (t.theme === 'gym' && t.h % 5 === 0) px(dark, 4, 5, 5, 6, 6, 6, 7, 7, 11, 11, 12, 10);
+}
+const ground = t => (t.theme === 'cave' ? caveFloor : t.theme === 'town' || t.theme === 'route' ? grass : floor)(t);
+
+const TERRAIN = {
+  '.': () => {}, _: () => {},
+  ',': t => { [[4, 4], [11, 3], [6, 11], [12, 12]].forEach(([x, y], i) => flower(x + (t.h >> i & 1), y, ['#f06060', '#f8e058', '#f8f8f8', '#f090b8', '#a088e8'][(t.h >> 4 + i) % 5], t.f)); },
+  p: t => {
+    const seed = t.h & 255;
+    each((x, y) => {
+      const d = t.edge(x, y) - WOBBLE[x + y & 15];
+      if (d < 1) return;
+      const n = noise(t.x * 16 + x + 64, t.y * 16 + y);
+      return d < 2 ? '#4c9c48' : d < 3 ? '#c8a468' : n > .64 ? '#e6cc94' : n < .3 ? '#f0dab0' : '#ecd4a0';
+    });
+    for (let i = 0; i < 4; i++) { const r = hash(seed, i), x = r % 14 + 1, y = (r >> 8) % 14 + 1; if (t.edge(x, y) > 5) { px('#d0b078', x, y + 1, x + 1, y + 1); px('#f8ecc8', x, y); } }
+    for (let i = 0; i < 16; i += 3) for (const [x, y] of [[i, 0], [0, i], [i, 15], [15, i]]) if (t.edge(x, y) < 2 && hash(seed, i + x * 3 + y) % 3 === 0) { px('#54ac48', x, y, x + 1, y + 1); px('#a4e878', x, y - 1); } // tufts over the edge
   },
-  w: () => { box('#48a050', 0, 0, 16, 16); [0, 8].forEach(y => [1, 5, 9, 13].forEach(x => blade(x + y / 4, y))); },
-  p: () => { box('#ecd4a0', 0, 0, 16, 16); speckle(7, 7, (x, y) => px('#d8b880', x, y, x + 1 & 15, y)); speckle(99, 5, (x, y) => px('#f8e8c0', x, y)); },
-  '~': f => {
-    box('#4898e0', 0, 0, 16, 16);
-    const wave = (y, x, n, c) => { for (let i = 0; i < n; i++) px(c, x + i & 15, y); };
-    wave(2, f, 6, '#98d8f8'); wave(3, f + 5, 3, '#98d8f8'); wave(3, f, 5, '#3c84d0'); wave(10, 23 - f, 6, '#98d8f8'); wave(11, 20 - f, 3, '#98d8f8'); wave(11, 23 - f, 6, '#3c84d0');
-    wave(6, f + 9, 3, '#68b0ec'); wave(14, 18 - f, 3, '#68b0ec');
+  '~': t => {
+    const cave = t.theme === 'cave', swell = [0, .4, .8, 1, .8, .4, 0, -.2][t.f >> 1];
+    each((x, y) => {
+      const d = t.edge(x, y) - WOBBLE[x + y & 15] * .8;
+      if (d < 1) return;
+      if (d < 2) return cave ? '#8c7884' : '#4c9c48';
+      if (d < 3.6) return cave ? '#746070' : d < 2.8 ? '#f0d8a4' : '#c8a468';
+      if (d < 4.7 + swell) return '#e8f8fc';
+      return d < 6.6 + swell ? '#70c4f0' : d < 10 ? '#50a4e8' : '#4498e0';
+    });
+    for (let i = 0; i < 3; i++) { // ripples drift and fade in and out
+      const r = hash(t.h & 15, i), y = 2 + i * 5 + r % 3, x = (r >> 4) % 16, phase = t.f + (r >> 9) & 15, n = phase < 8 ? phase : 15 - phase;
+      for (let k = 0; k < Math.min(n, 5); k++) { const a = x + k + (t.f >> 2); if (a < 16 && t.edge(a, y) > 8) px('#a4dcf8', a, y); if (a + 2 < 16 && t.edge(a + 2, y + 1) > 8) px('#3888d4', a + 2, y + 1); }
+    }
   },
-  '#': (f, theme) => rock(theme),
-  C: (f, theme) => { rock(theme); flat('#604c50', el(7.5, 8, 7, 8), pg(1, 8, 15, 8, 15, 16, 1, 16)); flat('#181020', el(7.5, 9, 5, 7), pg(3, 9, 13, 9, 13, 16, 3, 16)); },
-  _: () => { box('#b8a4a0', 0, 0, 16, 16); speckle(31, 7, (x, y) => px('#a48c8c', x, y, x + 1 & 15, y)); speckle(5, 5, (x, y) => px('#ccbcb4', x, y)); },
-  e: () => { GROUNDS._(); flat('#dcd0b4', pg(2, 0, 14, 0, 16, 16, 0, 16)); flat('#fcf8dc', pg(4, 5, 12, 5, 14, 16, 2, 16)); },
-  W: (f, theme) => {
-    if (theme === 'gym') { rock('route'); return; }
-    const [c, stripe, trim] = cosy(theme) ? ['#f8ccb4', '#f0b8a0', '#b86858'] : ['#c4e0e4', '#acd0d8', '#587890'];
-    box(c, 0, 0, 16, 16); [1, 5, 9, 13].forEach(x => box(stripe, x, 0, 2, 13)); box(trim, 0, 13, 16, 3); line('#ffffff', 0, 12, 15, 12);
+  w: t => {
+    each((x, y) => { const d = t.edge(x, y) - WOBBLE[x + y & 15]; return d > 2 ? '#3c9450' : 0; });
+    for (let y = -6; y < 18; y += 4) for (let x = -2; x < 18; x += 4) { // tufts sit on a shared lattice, so they cross tile borders
+      const a = x + (y >> 2 & 1) * 2 + (hash(x + 16 & 15, y + 32 & 15) & 1), [m, n] = [a + 1, y + 5];
+      if (t.edge(m, n) > 1.5 + hash(x + 16 & 15, y + 48 & 15) % 4) blade(a, y);
+    }
   },
-  r: (f, theme) => { floor(theme); box('#a83848', 1, 3, 14, 12); box('#d86060', 2, 4, 12, 10); box('#f0a070', 4, 6, 8, 6); box('#d86060', 5, 7, 6, 4); },
+  '#': t => {
+    const [rim, top, mass, deep, faceA, faceB, foot] = t.theme === 'cave' ? ['#c0accc', '#80708f', '#4c4060', '#40354f', '#70607f', '#5c4e6c', '#3c3048'] : ['#f4d8a8', '#c8a078', '#a07c60', '#8c6a54', '#b08860', '#94704f', '#604438'];
+    const wall = !t.same(0, 1); // the tile in front is open ground, so this one shows its face
+    each((x, y) => {
+      const d = t.edge(x, y) - WOBBLE[x + y & 15] * .6, side = t.edge(x, y, true) - WOBBLE[y & 15] * .6;
+      if (side < 1 || !wall && d < 1) return;
+      if (side < 2 || !wall && d < 2) return foot;
+      const lip = 4 + WOBBLE[x + t.x * 5 & 15];
+      if (wall && y > lip) { // vertical face: strata and cracks
+        const n = hash((x >> 1) + (y > 10 ? 3 : 0), t.h & 7) % 5;
+        return y > 14 ? foot : y < lip + 1.1 ? foot : side < 3.4 ? faceA : n < 2 ? faceB : n === 4 && y < 11 ? top : faceA;
+      }
+      const h = wall ? Math.min(side, Math.abs(y - lip) + 2) : d;
+      if (h < 3.4) return rim;
+      if (h < 5.5) return top;
+      const n = noise(t.x * 16 + x + 32, t.y * 16 + y + 32);
+      return h < 8 ? mass : n > .6 ? mass : deep;
+    });
+    if (!wall && t.h % 3 === 0 && t.edge(8, 8) > 7) { const x = 3 + t.h % 6, y = 4 + (t.h >> 4) % 6; line(mass, x, y, x + 3, y + 2, x + 2, y + 5); line(foot, x + 1, y, x + 4, y + 2, x + 3, y + 5); }
+  },
+  C: t => {
+    TERRAIN['#'](t);
+    flat('#604850', el(7.5, 9, 7, 8), pg(1, 8, 15, 8, 15, 16, 1, 16)); flat('#34283c', el(7.5, 10, 5.6, 7.4), pg(2, 10, 14, 10, 14, 16, 2, 16)); flat('#140e1c', el(7.5, 10.6, 4.4, 6), pg(4, 10, 12, 10, 12, 16, 4, 16));
+  },
+  e: () => { flat('#d8ccb8', pg(2, 0, 14, 0, 16, 16, 0, 16)); flat('#ece4c8', pg(3, 3, 13, 3, 15, 16, 1, 16)); flat('#fcf8dc', pg(5, 7, 11, 7, 13, 16, 3, 16)); },
+  W: t => {
+    const base = !t.same(0, 1);
+    if (t.theme === 'gym') {
+      each((x, y) => { const row = y >> 3, a = x + row * 8 + (t.x & 1) * 16 & 15; return y % 8 === 7 || a === 15 ? '#5c4840' : y % 8 === 0 || a === 0 ? '#b89878' : (hash(t.x, t.y * 2 + row) & 3) === 0 ? '#94785f' : '#a08468'; });
+      if (base) { box('#5c4840', 0, 12, 16, 4); line('#c8a888', 0, 12, 15, 12); }
+      return;
+    }
+    const [c, stripe, trim, shadow] = cosy(t.theme) ? ['#f8dcc0', '#f4d0b0', '#b87050', '#8c4c3c'] : ['#cce4e8', '#bcd8e0', '#6888a0', '#48607c'];
+    each((x, y) => (x & 7) < 3 ? stripe : c);
+    if (base) { box(trim, 0, 10, 16, 6); line('#ffffff', 0, 9, 15, 9); line(shadow, 0, 15, 15, 15); line(stripe, 0, 12, 15, 12); } else { box(trim, 0, 0, 16, 2); line(shadow, 0, 2, 15, 2); }
+  },
+  r: () => { add('#b84450', pg(0, 2, 16, 2, 16, 15, 0, 15)); flat('#f0b078', pg(3, 5, 13, 5, 13, 12, 3, 12)); flat('#d86868', pg(4, 6, 12, 6, 12, 11, 4, 11)); },
 };
-function drawGround(ctx, ch, x, y, tick, theme) {
-  const f = ch === '~' ? (tick / 10 | 0) & 15 : ch === ',' ? (tick / 30 | 0) & 1 : 0;
-  ctx.drawImage(cached(`ground${ch}${theme}${f}`, () => paint(16, 16, () => (GROUNDS[ch] || (theme === 'cave' ? GROUNDS._ : theme === 'town' || theme === 'route' ? grass : () => floor(theme)))(f, theme))), x, y);
+const tileAtMap = (theme, x, y) => MAPS[theme]?.rows[y]?.[x];
+function drawGround(ctx, ch, px0, py0, tick, theme) {
+  const x = px0 / 16, y = py0 / 16, at = (a, b) => tileAtMap(theme, x + a, y + b) ?? ch, kin = KIN[ch] || ch, h = hash(x, y);
+  let mask8 = 0, cast = 0;
+  [[-1, -1], [0, -1], [1, -1], [-1, 0], [1, 0], [-1, 1], [0, 1], [1, 1]].forEach(([a, b], i) => { if (kin.includes(at(a, b))) mask8 |= 1 << i; });
+  if (!TALL.includes(ch)) [[0, -1], [-1, 0], [-1, -1]].forEach(([a, b], i) => { if (TALL.includes(at(a, b))) cast |= 1 << i; });
+  const f = ch === '~' ? (tick / 9 | 0) & 15 : ch === ',' ? (tick / 30 | 0) & 1 : 0;
+  ctx.drawImage(cached(`ground${ch}${theme}${x & 7},${y & 7},${h % 97},${mask8},${cast},${f}`, () => paint(16, 16, () => {
+    const same = (a, b) => mask8 >> [[0, 1, 2], [3, 8, 4], [5, 6, 7]][b + 1][a + 1] & 1;
+    const t = { x: x & 7, y: y & 7, h: hash(h % 97, 5), f, theme, same, edge: (u, v, sidesOnly) => { // distance to the nearest different neighbour, with rounded corners
+      const west = same(-1, 0) ? 99 : u + 1, east = same(1, 0) ? 99 : 16 - u, north = same(0, -1) || sidesOnly ? 99 : v + 1, south = same(0, 1) || sidesOnly ? 99 : 16 - v;
+      const a = Math.min(west, east), b = Math.min(north, south), R = 12;
+      let d = a < R && b < R ? R - Math.hypot(R - a, R - b) : Math.min(a, b);
+      for (const [i, j] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) if (!same(i, j) && same(i, 0) && same(0, j) && !sidesOnly) d = Math.min(d, Math.hypot(i < 0 ? u + 1 : 16 - u, j < 0 ? v + 1 : 16 - v));
+      return d;
+    } };
+    ground(t);
+    TERRAIN[ch]?.(t);
+    if (ch === 'T') dim(el(8, 12, 8, 4)); if (ch === 'o') dim(el(8.5, 13, 7.5, 3)); if (ch === 'S') dim(el(9, 14, 5, 1.6)); if (ch === 'F') dim(mask((a, b) => b > 13));
+    if (cast) dim(mask((a, b) => cast & 1 && b < 4 || cast & 2 && a < 4 && (cast & 4 || b > 3 - a)));
+  })), px0, py0);
 }
 
-// objects are 16x24: the top 8 rows rise above the tile
+// objects may rise 8px above the tile; trees also lean a few pixels over their neighbours
+const GREENS = [['#2c8450', '#48ac58', '#84d868'], ['#2c8058', '#40a060', '#74cc74'], ['#3c8c48', '#5cb850', '#a0e068']];
+function tree(v) {
+  const [dark, mid, light] = GREENS[v % 3], s = v % 4, w = [0, 1, -1, 0][s];
+  add('#94684c', pg(9, 16, 14, 16, 14, 22, 16, 24, 7, 24, 9, 22)); seam(11, 18, 11, 22);
+  add(dark, el(11.5, 12, 8.6 + w, 6.6), el(6.5 - w, 12.5, 5.4, 5), el(17 + w, 12, 5.2, 5.2), el(11 + s % 2, 6.5, 6.8, 6.2));
+  const leaves = [[7, 5, 3.4, 2.4], [13, 4, 3.8, 2.6], [4.5, 10.5, 3.2, 2.4], [10.5, 9, 4, 2.6], [17, 9.5, 3.4, 2.4], [8, 14, 3.4, 2], [14.5, 13.5, 3.2, 2]];
+  leaves.forEach(([x, y, rx, ry], i) => { const a = x + (i * 5 + s) % 3 - 1 + w * (x < 11 ? -.5 : .5); mark(hex(mix(rgb(dark), [16, 24, 64], .28)), el(a + .6, y + 1.4, rx, ry)); mark(mid, el(a, y, rx, ry)); if (i < 5) { mark(light, el(a - .6, y - .8, rx * .6, ry * .5)); } });
+  glow();
+}
 const OBJECTS = {
-  T: () => {
-    flat('#58a848', el(8, 22, 7, 1.6)); add('#a07048', pg(5, 15, 11, 15, 12, 24, 4, 24));
-    add('#389850', el(7.5, 12, 7.6, 6.6)); add('#48b058', el(7.5, 6.5, 6.4, 6)); px('#b0f080', 4, 4, 5, 3, 6, 5, 3, 6); px('#287848', 3, 14, 6, 16, 10, 15, 12, 13, 10, 8, 8, 9);
+  o: () => { add('#b0a4a0', pg(5, 9, 11, 9, 15, 14, 15, 20, 12, 23, 3, 23, 0, 20, 0, 14)); seam(10, 10, 9, 14, 12, 16); seam(4, 22, 5, 19); mark('#88a868', el(5, 10, 4, 1.6)); },
+  F: t => {
+    const rail = (x, w) => [12, 17].forEach(y => { box('#6c4c44', x, y - 1, w, 4); box('#fcf4e0', x, y, w, 1); box('#dcc0a0', x, y + 1, w, 1); });
+    rail(t.w ? 0 : 3, (t.e ? 16 : 13) - (t.w ? 0 : 3));
+    [3, 11].forEach(x => { flat('#6c4c44', pg(x - 1, 9, x + 1, 7, x + 2, 7, x + 4, 9, x + 4, 24, x - 1, 24)); box('#fcf4e0', x, 9, 2, 14); box('#dcc0a0', x + 2, 10, 1, 13); px('#fcf4e0', x + 1, 8); });
   },
-  o: () => { add('#b0a098', pg(5, 9, 11, 9, 15, 14, 15, 20, 12, 23, 3, 23, 0, 20, 0, 14)); seam(10, 10, 9, 14, 12, 16); seam(4, 22, 5, 19); },
-  F: () => {
-    [13, 18].forEach(y => { box('#685048', 0, y - 1, 16, 4); box('#f8ecd4', 0, y, 16, 1); box('#d8bc98', 0, y + 1, 16, 1); });
-    [2, 10].forEach(x => { flat('#685048', pg(x - 1, 9, x + 1, 8, x + 2, 8, x + 4, 9, x + 4, 24, x - 1, 24)); box('#f8ecd4', x, 10, 3, 13); box('#d8bc98', x + 2, 10, 1, 13); });
-  },
-  S: () => { add('#986848', pg(6, 18, 10, 18, 10, 24, 6, 24)); add('#e0b070', pg(0, 8, 16, 8, 16, 19, 0, 19)); line('#805838', 3, 11, 12, 11); line('#805838', 3, 13, 10, 13); line('#805838', 3, 15, 12, 15); },
-  s: theme => {
-    box('#503838', 0, 0, 16, 24); box(cosy(theme) ? '#d09060' : '#b08860', 1, 1, 14, 22); box('#f0c890', 1, 1, 14, 2);
+  S: () => { add('#94644c', pg(6, 17, 10, 17, 10, 24, 6, 24)); add('#dca868', pg(0, 7, 16, 7, 16, 19, 0, 19)); line('#f4d098', 2, 8, 13, 8); [11, 13, 15].forEach((y, i) => line('#805038', 3, y, 12 - i % 2 * 3, y)); px('#805038', 1, 8, 14, 8, 1, 17, 14, 17); },
+  s: t => {
+    add(cosy(t.theme) ? '#c08050' : '#a88060', pg(0, 0, 16, 0, 16, 24, 0, 24)); line('#f0cc98', 1, 1, 14, 1);
     [4, 11].forEach((y, r) => {
-      box('#584040', 2, y, 12, 6);
-      for (let i = 0; i < 6; i++) box(['#e06050', '#5890d0', '#f0d050', '#60b060', '#f0f0e8', '#a070c0'][(i * (r + 1) + r) % 6], 2 + i * 2, y + (i + r) % 3, 2, 6 - (i + r) % 3);
+      box('#4c343c', 2, y, 12, 6);
+      for (let i = 0; i < 6; i++) { const k = hash(t.h & 63, i + r * 6), top = y + k % 3, c = ['#d86058', '#5888c8', '#e8c858', '#60a868', '#e8e4d8', '#9870b8'][(k >> 4) % 6]; box(c, 2 + i * 2, top, 2, y + 6 - top); line(hex(ramp(c)[2]), 3 + i * 2, top, 3 + i * 2, y + 5); }
     });
-    line('#604038', 1, 18, 14, 18); px('#f0d080', 7, 20, 8, 20);
+    seam(1, 18, 14, 18); seam(7, 18, 7, 22); px('#f0d080', 6, 20, 9, 20);
   },
-  t: theme => {
-    const [top, front] = cosy(theme) ? ['#e8ac7c', '#b07050'] : ['#d8e0e8', '#90a0b0'];
-    box(top, 0, 7, 16, 9); line('#ffffff', 0, 7, 15, 7); box(front, 0, 16, 16, 7); line(top, 2, 19, 13, 19); [6, 16, 23].forEach(y => line('#483848', 0, y, 15, y));
+  t: t => {
+    const [top, front] = cosy(t.theme) ? ['#e8b888', '#b07850'] : ['#e0e8f0', '#8ca0b4'], [x, w] = [t.w ? 0 : 1, 16 - (t.w ? 0 : 1) - (t.e ? 0 : 1)];
+    box('#483848', 0, 6, 16, 18); box(top, x, 7, w, 9); line('#ffffff', x, 7, x + w - 1, 7); box(front, x, 17, w, 6); line(top, x, 17, x + w - 1, 17); line('#604850', x + 3, 19, x + w - 4, 19);
+    if (t.h % 4 === 1) { box('#f8f8f0', 5, 9, 6, 5); line('#98a0b0', 6, 10, 9, 10); line('#98a0b0', 6, 12, 8, 12); } // papers
+    if (t.h % 4 === 2) { add('#58a860', el(8, 5, 4.4, 3.6)); add('#c86850', pg(5, 8, 12, 8, 11, 13, 6, 13)); } // pot plant
   },
 };
 function drawObject(ctx, ch, x, y, theme) {
-  if (OBJECTS[ch]) ctx.drawImage(cached(`object${ch}${theme}`, () => paint(16, 24, () => OBJECTS[ch](theme))), x, y - 8);
+  const tx = x / 16, ty = y / 16, h = hash(tx, ty);
+  if (ch === 'T') { const v = h % 12; ctx.drawImage(cached('tree' + v, () => paint(24, 24, () => tree(v), v > 7)), x - 4 + (h >> 4) % 3 - 1, y - 8); return; }
+  if (!OBJECTS[ch]) return;
+  const t = { theme, h: h % 41, w: tileAtMap(theme, tx - 1, ty) === ch, e: tileAtMap(theme, tx + 1, ty) === ch };
+  ctx.drawImage(cached(`object${ch}${theme}${t.h}${t.w}${t.e}`, () => paint(16, 24, () => OBJECTS[ch](t))), x, y - 8);
 }
-const drawGrassFront = (ctx, x, y) => ctx.drawImage(cached('grassFront', () => paint(16, 16, () => [3, 7, 11, 15].forEach(a => blade(a, 9)))), x, y);
+const drawGrassFront = (ctx, x, y) => ctx.drawImage(cached('grassFront', () => paint(16, 16, () => [1, 5, 9, 13].forEach(a => blade(a, 9)))), x, y);
 
 function drawBuilding(ctx, { roof, label }, x, y) {
   ctx.drawImage(cached(`building${roof}${label}`, () => {
-    const c = paint(80, 64, () => {
-      add('#f4e8d0', pg(3, 28, 77, 28, 77, 64, 3, 64)); box('#c8b098', 4, 58, 72, 5); box('#d8c4a8', 4, 35, 72, 3);
-      [10, 57].forEach(a => { add('#78c0e8', pg(a, 41, a + 13, 41, a + 13, 53, a, 53)); line('#f8f8f8', a + 1, 47, a + 11, 47); line('#f8f8f8', a + 6, 42, a + 6, 51); });
-      add('#805840', pg(31, 41, 49, 41, 49, 64, 31, 64)); box('#402c30', 33, 43, 14, 21); box('#b07850', 34, 44, 12, 20); box('#78c0e8', 36, 46, 8, 7); px('#f8e070', 44, 56, 44, 57);
-      add(roof, pg(7, 0, 73, 0, 80, 35, 0, 35)); [9, 17, 26].forEach(r => seam(1, r, 78, r));
-      for (let r = 0; r < 4; r++) for (let a = 4 + r % 2 * 5; a < 80; a += 10) seam(a, [2, 10, 18, 27][r], a, [8, 16, 25, 33][r]);
+    const [, edge, dark, , light] = ramp(roof).map(hex), c = paint(80, 64, () => {
+      add('#f8ecd8', pg(4, 28, 76, 28, 76, 64, 4, 64)); glow(); dim(mask((a, b) => a > 4 && a < 75 && b > 27 && b < 38), mask((a, b) => a > 69 && a < 75 && b > 37));
+      box('#8c7c80', 5, 58, 70, 5); for (let a = 5; a < 75; a += 7) { box('#a89898', a, 58, 6, 2); box('#988888', a + 3, 61, 4, 2); } // stone footing
+      [4, 73].forEach(a => { box('#9c6848', a, 34, 3, 29); line('#c89068', a, 34, a, 62); }); line('#9c6848', 7, 56, 72, 56);
+      [11, 57].forEach(a => { // windows with shutters and a flower box
+        box('#5c4048', a - 3, 40, 18, 12); box(roof, a - 2, 41, 3, 10); box(roof, a + 11, 41, 3, 10); box('#f8f4e8', a + 1, 41, 10, 10); box('#68b4e0', a + 2, 42, 8, 8); flat('#b0e0f8', pg(a + 2, 42, a + 8, 42, a + 2, 48)); line('#f8f4e8', a + 6, 42, a + 6, 49); line('#f8f4e8', a + 2, 46, a + 9, 46);
+        box('#845040', a - 1, 52, 14, 3); for (let k = 0; k < 12; k += 2) px(['#58a850', '#f07080', '#f8d860'][k / 2 % 3], a + k, 51, a + k + 1, 52);
+      });
+      add('#8c5840', pg(31, 40, 49, 40, 49, 64, 31, 64)); box('#4c3038', 33, 42, 14, 22); box('#b87c50', 34, 43, 12, 21); [38, 42].forEach(a => line('#986040', a, 52, a, 62)); box('#f8e8b0', 36, 45, 8, 6); line('#b87c50', 40, 45, 40, 50); px('#f8e070', 44, 56, 44, 57);
+      add('#a89088', pg(60, 0, 69, 0, 69, 14, 60, 14)); box('#584850', 62, 1, 6, 2); // chimney
+      add(roof, pg(9, 3, 71, 3, 74, 6, 80, 33, 80, 37, 0, 37, 0, 33, 6, 6));
+      const body = last;
+      for (let b = 4; b < 36; b++) for (let a = 1; a < 79; a++) { // scalloped shingles
+        if (!body[b * 80 + a] || tone[b * 80 + a] === 1) continue;
+        const row = (b - 4) / 6 | 0, v = (b - 4) % 6, u = (a + row % 2 * 4) % 8, shade = b + a * .22 > 41;
+        px(v === 5 && u > 1 && u < 6 || v === 4 && (u === 1 || u === 6) || v < 4 && (u === 0 || u === 7) && v > 1 ? edge : v === 0 || v === 1 && u > 1 && u < 4 ? shade ? roof : light : shade ? dark : roof, a, b);
+      }
+      box(light, 9, 4, 62, 2); line('#ffffff', 11, 4, 40, 4); box(dark, 1, 34, 78, 2); line(light, 1, 33, 78, 33);
+      const w = textWidth(label) + 14, bx = 40 - (w >> 1); // hanging sign
+      add('#a87048', pg(bx, 12, bx + w, 12, bx + w, 28, bx, 28)); box('#fcf0d0', bx + 2, 14, w - 4, 12); line('#e0c898', bx + 2, 25, bx + w - 3, 25);
     });
-    const t = c.getContext('2d'), w = textWidth(label) + 10, bx = 40 - (w >> 1);
-    t.fillStyle = '#383040'; t.fillRect(bx, 10, w, 15); t.fillStyle = '#fcf4dc'; t.fillRect(bx + 1, 11, w - 2, 13);
-    drawText(t, label, bx + 5, 14);
+    drawText(c.getContext('2d'), label, 40 - (textWidth(label) >> 1), 16, '#483040', '#d8c090');
     return c;
   }), x, y);
 }
@@ -692,191 +812,11 @@ function drawBattleBack(ctx, theme) {
   })), 0, 0);
 }
 
-// ---------- opening scene ----------
-const OBSIDIAN = '#4c4460', SLAB = '#383048', MEMBRANE = '#8c2c38', LAVA = '#ff7a20', EMBER = '#ffe070', HORN = '#d0b8a8';
-const crack = (...p) => { line(LAVA, ...p); line(EMBER, ...p.slice(0, 4)); };
-// Ignarok is designed on a 240x160 sheet centred on x = 120
-function wings(open) { // 0 folded .. 1 spread
-  const part = (shoulder, anchor, shut, wide, lengths, r) => both(() => {
-    const deg = i => shut[i] + (wide[i] - shut[i]) * open;
-    const elbow = polar(...shoulder, deg(0), lengths[0]), wrist = polar(...elbow, deg(1), lengths[1]);
-    const tips = [2, 3, 4, 5].map(i => polar(...wrist, deg(i), lengths[i]));
-    const inward = ([x, y], k) => [wrist[0] + (x - wrist[0]) * k, wrist[1] + (y - wrist[1]) * k];
-    const edge = [...tips, anchor].flatMap((b, i, all) => {
-      const a = i ? all[i - 1] : b, at = t => a.map((v, k) => v + (b[k] - v) * t);
-      return i ? [...inward(at(.25), .86), ...inward(at(.4), .9), ...inward(at(.5), .66), ...inward(at(.65), .88), ...inward(at(.8), .8), ...b] : b;
-    });
-    add(MEMBRANE, pg(...shoulder, ...elbow, ...wrist, ...edge));
-    tips.forEach((tip, i) => { const n = tips[i + 1] || anchor, hole = inward([(tip[0] + n[0]) / 2, (tip[1] + n[1]) / 2], .5); line('#c04430', ...inward([(tip[0] * 2 + n[0]) / 3, (tip[1] * 2 + n[1]) / 3], .3), ...hole); });
-    tips.forEach(tip => add(OBSIDIAN, cv(...wrist, r * .6, ...inward(tip, .5), r * .5, ...tip, .5)));
-    add(OBSIDIAN, cv(...shoulder, r * 1.5, ...elbow, r, ...wrist, r * .8)); add(HORN, cv(...wrist, r * .6, ...polar(...wrist, deg(1) - 25, r * 3.4), .5));
-  });
-  part([138, 104], [138, 124], [140, 170, 182, 188, 194, 200], [92, 58, 78, 112, 142, 168], [30, 22, 25, 29, 34, 34], 3);
-  part([138, 84], [146, 108], [25, 10, 160, 168, 176, 184], [50, 20, 45, 82, 118, 150], [34, 36, 34, 36, 42, 50], 4);
-}
-function trunk() {
-  add(SLAB, cv(140, 142, 11, 176, 152, 8, 204, 140, 5, 206, 120, 1.5)); add(LAVA, pg(198, 124, 206, 106, 213, 124, 206, 120)); // tail
-  both(() => add(SLAB, cv(138, 124, 17, 150, 142, 13, 146, 154, 8)));
-  add(OBSIDIAN, cv(120, 66, 17, 120, 94, 27, 120, 128, 26));
-  [112, 120, 129, 138].forEach((y, i) => seam(100 + i * 2, y - 4, 120, y + 2, 140 - i * 2, y - 4));
-  crack(120, 118, 117, 126, 122, 133, 119, 144); crack(108, 118, 104, 126, 108, 134); crack(132, 118, 136, 126, 132, 134);
-  both(() => {
-    add(OBSIDIAN, cv(146, 94, 15, 163, 118, 11, 156, 146, 11)); crack(150, 88, 154, 98, 151, 106, 157, 116); crack(162, 124, 158, 132, 161, 142);
-    [146, 155, 164].forEach(x => add(HORN, pg(x - 3, 148, x + 4, 148, x - 1, 159)));
-    add(SLAB, pg(134, 88, 144, 74, 160, 78, 166, 92, 152, 92)); add(HORN, pg(144, 78, 156, 58, 154, 81));
-  });
-  flat('#601820', el(120, 98, 14)); flat(LAVA, el(120, 98, 12)); flat('#802018', el(120, 98, 10)); runeMark(LAVA);
-}
-const runeMark = color => { line(color, 120, 89, 120, 107); line(color, 121, 89, 121, 107); line(color, 113, 97, 120, 90, 128, 97); line(color, 114, 100, 120, 106, 127, 100); };
-const crown = (x, y, turn, size) => [[-72, 22], [72, 22], [-48, 30], [48, 30], [-24, 27], [24, 27], [0, 36]].forEach(([a, l]) => { const [mx, my] = polar(x, y, turn + a * .9, l * .6 * size), [ex, ey] = polar(x, y, turn + a * .62, l * size); add(HORN, cv(x, y, 4, mx, my, 3.4, ex, ey, .6)); mark(LAVA, el(ex, ey, 8)); });
-const HEADS = {
-  growl: () => {
-    crown(120, 44, 0, 1);
-    both(() => add(SLAB, cv(132, 62, 6, 140, 72, 4.5, 128, 84, 1.2)));
-    flat('#501018', pg(108, 62, 132, 62, 127, 74, 113, 74));
-    add(OBSIDIAN, pg(98, 46, 106, 36, 120, 32, 134, 36, 142, 46, 138, 60, 130, 68, 120, 70, 110, 68, 102, 60));
-    [110, 116, 125, 131].forEach(x => flat(WHITE, pg(x - 3, 65, x + 2, 65, x - .5, 73)));
-    both(() => { flat(LAVA, pg(123, 56, 137, 47, 136, 55, 128, 59)); flat(EMBER, pg(127, 56, 135, 51, 133, 55)); flat(LAVA, pg(131, 44, 138, 41, 136, 46)); });
-    crack(120, 38, 118, 44, 122, 50, 120, 58);
-  },
-  blast: () => {
-    crown(120, 38, 0, 1);
-    both(() => add(SLAB, cv(132, 54, 7, 143, 70, 5, 134, 90, 1.4)));
-    add(SLAB, pg(108, 76, 132, 76, 127, 92, 113, 92)); flat('#701418', pg(106, 54, 134, 54, 131, 80, 109, 80)); flat(LAVA, el(120, 68, 10, 11)); flat(EMBER, el(120, 69, 6, 8));
-    add(OBSIDIAN, pg(98, 40, 106, 30, 120, 26, 134, 30, 142, 40, 138, 53, 130, 59, 120, 56, 110, 59, 102, 53));
-    [108, 114, 127, 133].forEach(x => flat(WHITE, pg(x - 3, 55, x + 2, 55, x - .5, 64)));
-    both(() => { flat(EMBER, pg(123, 48, 137, 39, 136, 48, 128, 52)); flat(EMBER, pg(131, 37, 138, 33, 136, 39)); });
-  },
-  roar: () => { // thrown back, jaws open to the sky on the left
-    add(OBSIDIAN, cv(120, 82, 19, 127, 62, 14, 122, 46, 13)); crack(122, 78, 126, 70, 121, 62, 125, 54);
-    crown(126, 40, 78, .95);
-    add(SLAB, cv(118, 56, 8, 102, 48, 6, 82, 38, 3, 78, 33, 1));
-    flat('#701418', pg(122, 52, 84, 36, 100, 12, 124, 32)); flat(LAVA, pg(118, 46, 98, 36, 104, 24, 120, 34)); flat(EMBER, pg(117, 42, 106, 35, 109, 30, 118, 35));
-    add(OBSIDIAN, pg(136, 48, 120, 42, 109, 28, 99, 17, 96, 5, 104, 2, 116, 10, 130, 20, 140, 34));
-    [[98, 15], [103, 21], [109, 28]].forEach(([x, y]) => flat(WHITE, pg(x - 2, y - 3, x + 4, y + 3, x - 4, y + 5))); [[86, 38], [93, 42], [101, 46]].forEach(([x, y]) => flat(WHITE, pg(x - 3, y - 2, x + 3, y + 2, x + 2, y - 7)));
-    flat(LAVA, pg(114, 20, 126, 25, 121, 28)); flat(EMBER, pg(117, 22, 124, 25, 121, 26)); flat(LAVA, pg(124, 18, 131, 23, 127, 24));
-  },
-};
-const sheet = (key, art) => cached('ignarok' + key, () => paint(240, 160, art));
-const legendSprite = () => cached('legend', () => paint(96, 80, () => { wings(1); trunk(); HEADS.growl(); }, false, .5, 24));
-const flyer = flap => cached('flyer' + flap, () => silhouette(paint(72, 48, () => { wings([.35, .65, 1, .65][flap]); trunk(); HEADS.growl(); }, false, .3), '#200810'));
-
-// mountain ranges are wider than the screen so they can slide past each other
-const RANGES = [['#742030', '#98342c', 96, 46, 56], ['#4c1428', '#6c2030', 116, 40, 44], ['#280c1c', '#3c1424', 140, 20, 34]];
-const range = i => cached('range' + i, () => paint(400, 160, () => {
-  const [dark, lit, base, height, gap] = RANGES[i];
-  for (let x = -20, k = 0; x < 420; x += gap * .62, k++) {
-    const top = base - height * [.95, .45, .75, .3, 1, .55, .8][(k + i * 2) % 7], w = gap * 1.1;
-    flat(dark, pg(x, top, x + w * .3, top + 14, x + w, 160, x - w, 160, x - w * .4, top + 18));
-    flat(lit, pg(x, top, x + w * .3, top + 14, x + w * .75, base + 10, x + w * .3, base - 2, x + w * .22, top + 24, x + 1, top + 16));
-  }
-  if (i === 1) { line('#f8884c', 150, 140, 170, 134, 164, 128, 178, 124); line('#c84c30', 151, 141, 171, 135, 165, 129); } // a distant lava river
-  if (i < 2) return;
-  for (let x = 2; x < 400; x += 9) { const y = 132 + x * 7 % 11; flat('#180814', pg(x, y - 14, x + 6, y, x - 6, y), pg(x, y - 8, x + 7, y + 10, x - 7, y + 10)); }
-  box('#180814', 0, 140, 400, 20);
-  [60, 196, 330].forEach((x, k) => { flat('#34182c', pg(x - 7, 150, x - 5, 104 + k * 6, x + 2, 99 + k * 6, x + 7, 106 + k * 6, x + 8, 150)); flat('#54283c', pg(x - 7, 150, x - 5, 104 + k * 6, x - 2, 102 + k * 6, x - 3, 150)); line(LAVA, x + 1, 110 + k * 6, x + 1, 124 + k * 6); line(LAVA, x - 2, 115 + k * 6, x + 1, 111 + k * 6, x + 4, 115 + k * 6); });
-}));
-const bloodSky = () => cached('bloodSky', () => paint(240, 160, () => {
-  const tones = ['#200c20', '#380f24', '#541426', '#741c26', '#982a26', '#c04428', '#e06830', '#f09048'];
-  tones.forEach((c, i) => { box(c, 0, i * 15, 240, i < 7 ? 15 : 160); if (i) flat(c, mask((x, y) => y >= i * 15 - 4 && y < i * 15 && (x + y * 2) % 4 === 0 || y >= i * 15 - 2 && y < i * 15 && (x + y) % 2 === 0)); });
-  [[14, 6], [42, 18], [70, 4], [93, 13], [140, 7], [196, 5], [226, 16], [212, 26], [26, 30]].forEach(([x, y]) => px('#e0a090', x, y));
-}));
-const moon = () => cached('moon', () => paint(72, 72, () => { flat('#a83c30', el(35.5, 35.5, 35)); flat('#f0b088', el(35.5, 35.5, 31)); flat('#f8d0a4', el(33, 33, 27)); flat('#e8a884', el(24, 26, 6, 5), el(44, 42, 8, 6), el(42, 20, 4, 3), el(26, 48, 4, 3)); }));
-const cloud = () => cached('cloud', () => paint(120, 14, () => flat('#3c1020', el(40, 8, 38, 3), el(70, 6, 30, 4), el(95, 9, 24, 2))));
-const puff = (r, tint) => cached(`puff${r},${tint}`, () => paint(r * 3 + 2, r * 3 + 2, () => flat(['#fcf0a0', '#fcc848', '#f89030', '#e85c24', '#b83420'][tint], burst(r * 1.5, r * 1.5, r, r * .45, 11))));
-
-const OPENING = { length: 800, roars: [300, 450], fire: [610] };
-const span = (t, a, b) => Math.max(0, Math.min(1, (t - a) / (b - a)));
-const ease = v => v * v * (3 - 2 * v);
-function drawOpening(ctx, t) {
-  const at = (c, x, y) => ctx.drawImage(c, Math.round(x), Math.round(y));
-  const veil = (color, alpha) => { ctx.globalAlpha = alpha; ctx.fillStyle = color; ctx.fillRect(0, 0, 240, 160); ctx.globalAlpha = 1; };
-  const pan = ease(span(t, 0, 380)), [fire] = OPENING.fire;
-  at(bloodSky(), 0, 0);
-  at(moon(), 168 - 84 * pan, 10);
-  at(cloud(), 150 - t * .12, 30); at(cloud(), 20 - t * .07, 58); at(cloud(), 250 - t * .16, 72);
-  at(range(0), -40 * pan, 0);
-  if (t > 130 && t < 250) { const p = span(t, 130, 250); at(flyer((t / 9 | 0) % 4), 250 - 330 * p, 34 - 26 * Math.sin(p * Math.PI)); }
-  at(range(1), -80 * pan, 0);
-
-  if (t > 250) {
-    const spread = Math.round(ease(span(t, 370, 440)) * 6) / 6, beat = t > 470 && (t / 24 | 0) % 4 === 1 ? 5 / 6 : spread;
-    const head = t < 445 ? 'growl' : t < 570 ? 'roar' : 'blast', growl = t > 300 && t < 345 ? t >> 2 & 1 : 0;
-    const y = 12 + 140 * (1 - ease(span(t, 250, 350))) + Math.round(Math.sin(t / 22) * 1.4), x = growl;
-    at(sheet('wings' + beat, () => wings(beat)), x, y); at(sheet('trunk', trunk), x, y); at(sheet(head, HEADS[head]), x, y);
-    ctx.globalAlpha = t > 560 ? .5 + .5 * span(t, 560, 610) : .35 + .25 * Math.sin(t / 14); // the rune smoulders, then burns
-    at(sheet('rune', () => { flat('#f8a040', el(120, 98, 12)); flat('#a83018', el(120, 98, 10)); runeMark('#fcf0a0'); }), x, y);
-    ctx.globalAlpha = 1;
-    if (t > 450 && t < 570) for (let i = 0; i < 4; i++) { // the roar rolls outwards
-      const r = (t - 450) * 1.5 - i * 26, n = 90;
-      if (r < 8 || r > 150) continue;
-      ctx.globalAlpha = .5 * (1 - r / 150); ctx.fillStyle = '#f8c090';
-      for (let k = 0; k < n; k++) { const [a, b] = polar(88, 24, k * 360 / n, r); ctx.fillRect(Math.round(a), Math.round(b), 2, 2); }
-      ctx.globalAlpha = 1;
-    }
-  }
-  at(range(2), -150 * pan, 0);
-  for (let i = 0; i < 34; i++) { // embers drift up
-    const life = (t * (.3 + i % 5 * .08) + i * 47) % 170;
-    ctx.fillStyle = i % 3 ? '#f87830' : '#fcd070';
-    ctx.fillRect(Math.round((i * 71 + Math.sin((t + i * 40) / 30) * 8 - 30 * pan + 240) % 240), Math.round(165 - life), i % 4 ? 1 : 2, 1);
-  }
-
-  if (t > fire) {
-    const puffs = [];
-    for (let i = 0; i < 130; i++) {
-      const age = t - fire - i * 1.15;
-      if (age > 0 && age < 100) puffs.push([age, i]);
-    }
-    puffs.sort((a, b) => b[0] - a[0]).forEach(([age, i]) => {
-      const a = 180 + Math.sin(i * 2.4) * (30 + 120 * span(t, fire + 20, fire + 110)), [x, y] = polar(120, 82, a, age * age * .022 + age * .35), r = Math.round(3 + age * .42);
-      at(puff(r, Math.min(4, age / 17 | 0)), x - r * 1.5, y - r * 1.5);
-    });
-    veil('#f07028', .9 * ease(span(t, fire + 70, fire + 130)));
-  }
-  veil('#100408', Math.max(1 - span(t, 0, 60), ease(span(t, 735, 795))));
-  ctx.fillStyle = '#100408'; ctx.fillRect(0, 0, 240, 10); ctx.fillRect(0, 150, 240, 10);
-}
-
-const professorSprite = () => cached('professor', () => paint(72, 104, () => {
-  const skin = '#ecb890', hair = '#443034', beard = '#6c4c48', suit = '#3c4460', rim = '#181424';
-  add(hair, el(36, 22, 17, 16));
-  add(skin, pg(29, 42, 43, 42, 45, 62, 27, 62));
-  add(suit, pg(24, 57, 48, 57, 63, 63, 69, 76, 72, 104, 0, 104, 3, 76, 9, 63));
-  add('#f0f0f8', pg(26, 54, 46, 54, 41, 80, 36, 92, 31, 80)); seam(27, 55, 36, 64, 45, 55);
-  add('#8c3448', pg(33, 62, 39, 62, 41, 84, 36, 91, 31, 84)); seam(33, 67, 39, 67);
-  add(suit, pg(26, 54, 29, 62, 36, 93, 24, 80, 19, 72, 23, 69, 18, 65)); add(suit, pg(46, 54, 43, 62, 36, 93, 48, 80, 53, 72, 49, 69, 54, 65));
-  line(rim, 36, 93, 36, 103); px('#c8c8d8', 34, 98, 34, 99); add('#f0f0f8', pg(54, 80, 63, 78, 62, 83, 55, 84));
-  add(skin, el(21, 31, 3, 4)); add(skin, el(51, 31, 3, 4));
-  add(skin, el(36, 25, 14.5, 15), pg(22, 26, 50, 26, 49, 40, 43, 49, 37, 52, 35, 52, 29, 49, 23, 40));
-  mark(beard, pg(21, 33, 24, 34, 27, 40, 31, 39, 36, 38, 41, 39, 45, 40, 48, 34, 51, 33, 50, 54, 22, 54)); mark(skin, el(36, 42.5, 4, 1.4));
-  line('#7c3c3c', 33, 42, 36, 43, 39, 42);
-  line('#c88c70', 37, 27, 38, 33, 38, 35, 35, 35);
-  add(hair, pg(20, 31, 18, 18, 24, 8, 35, 4, 47, 7, 54, 17, 52, 31, 49, 25, 47, 18, 38, 17, 28, 11, 26, 18, 23, 25)); seam(28, 11, 36, 8, 46, 11); seam(30, 13, 40, 13, 49, 19);
-  line(hair, 25, 23, 32, 22); line(hair, 40, 22, 47, 23);
-  [25, 38].forEach(x => {
-    box('#f4f8fc', x + 1, 26, 8, 6); line(hair, x + 2, 27, x + 8, 27); box('#5c3c30', x + 4, 28, 3, 3); px(INK, x + 5, 29); px(WHITE, x + 4, 28); box(skin, x + 1, 31, 8, 1);
-    line('#b8dcf0', x + 7, 26, x + 9, 28);
-    line(rim, x, 25, x + 9, 25, x + 9, 32, x, 32, x, 25);
-  });
-  line(rim, 34, 27, 38, 27); line(rim, 22, 27, 25, 27); line(rim, 47, 27, 50, 27);
-  add(suit, cv(63, 100, 8, 67, 82, 7, 61, 64, 6)); add('#f0f0f8', pg(55, 60, 65, 56, 67, 61, 57, 65)); // arm raised to the glasses
-  add(skin, el(58, 51, 6, 7)); add(skin, cv(56, 48, 2, 54, 41, 1.8, 49, 34, 1.4)); add(skin, cv(60, 47, 2, 60, 41, 1.8, 57, 38, 1.4)); seam(60, 50, 62, 53);
-}));
-
-const drawIntroBack = ctx => ctx.drawImage(cached('introBack', () => paint(240, 160, () => {
-  box('#242438', 0, 0, 240, 160); for (let x = 0; x < 240; x += 12) line('#2c2c44', x, 0, x, 111);
-  flat('#30304c', el(120, 60, 110, 70)); flat('#3c3c58', el(120, 58, 84, 56)); flat('#4c4864', el(120, 58, 58, 44)); // lamplight
-  box('#1c1828', 8, 14, 66, 50); box('#70503c', 9, 15, 64, 48); box('#2c4844', 12, 18, 58, 42); // planning board
-  const chalk = '#a8c8b8';
-  line(chalk, 22, 26, 22, 42); line(chalk, 16, 32, 22, 26, 28, 32); line(chalk, 16, 36, 22, 42, 28, 36); line('#d89858', 30, 34, 42, 28, 54, 40, 64, 30); [[42, 28], [54, 40], [64, 30]].forEach(([x, y]) => box('#f0d080', x - 1, y - 1, 3, 3));
-  line(chalk, 16, 50, 40, 50); line(chalk, 16, 54, 34, 54); box('#e8dcc0', 48, 46, 9, 11); line('#806858', 50, 49, 54, 49); line('#806858', 50, 52, 55, 52);
-  box('#1c1828', 174, 10, 50, 54); box('#584858', 176, 12, 46, 50); box('#182040', 178, 14, 42, 46); flat('#f0d8b0', el(206, 28, 7)); px('#c8d0f0', 184, 20, 190, 34, 198, 18, 214, 44, 186, 48); box('#584858', 198, 14, 2, 46); box('#584858', 178, 36, 42, 2);
-  box('#181424', 0, 108, 240, 52); box('#5c4038', 0, 104, 240, 8); line('#8c6450', 0, 104, 239, 104); box('#3c2830', 0, 112, 240, 48);
-  add('#a04848', pg(14, 98, 40, 98, 40, 105, 14, 105)); add('#487890', pg(17, 91, 38, 91, 38, 99, 17, 99)); // books
-  add('#c8a050', pg(206, 78, 226, 78, 231, 90, 201, 90)); box('#806040', 215, 90, 3, 12); add('#806040', pg(208, 101, 225, 101, 225, 106, 208, 106)); flat('#fce8a8', el(216, 90, 12, 1.4));
-})), 0, 0);
+// PAINT usage: const art = PAINT.cached('my key', () => PAINT.paint(w, h, () => { add('#f07838', el(20, 20, 9, 7), cv(20, 20, 4, 30, 30, 2)); mark('#fce4b0', el(18, 22, 4)); }));
+// Masks: el(cx, cy, rx, ry) ellipse, pg(x, y, ...) polygon, cv(x, y, r, ...) thick curve, burst spiky star, mask(test). add(color, ...masks) paints their union, shaded and outlined.
+// Then on that shape: mark/belly recolour, seam creases, glow removes shade. flat, box, line, px, stamp(x, y, rows, colors) paint plain pixels; both(fn) repeats fn mirrored; paint's 5th and 6th arguments are scale and x offset.
+const PAINT = { paint, cached, mask, el, pg, cv, polar, burst, fan, flame, add, mark, belly, glow, flat, box, line, px, stamp, seam, both, ramp, hex, mix, rgb };
 
 return { makeCanvas, drawText, textWidth, drawWindow, monSprite, silhouette, personSprite, PLAYER_LOOK, drawGround, drawObject,
-  drawGrassFront, drawBuilding, drawBattleBack, drawRune, OPENING, drawOpening, legendSprite, drawIntroBack, professorSprite };
+  drawGrassFront, drawBuilding, drawBattleBack, drawRune, PAINT };
 })();

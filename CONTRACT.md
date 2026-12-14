@@ -53,3 +53,19 @@ Click a person or sign: walk up to it and talk or read. Click ground: walk there
 
 ## World
 Maps are large and scroll; the player always sees a 15x10 tile window. The starting position is `MAPS.town.start` {x, y}. Map sizes and coordinates will change, so never hard-code any.
+
+## Living world
+New tile chars (solid unless marked walkable). drawGround draws what is under them, drawObject draws the object:
+`b` leafy bush, some with berries or flowers | `L` lamp post | `n` bench | `k` barrels and crates | `l` fallen log or mossy stump |
+`y` standing stone (mossy rock outdoors, stalagmite in caves) | `c` glowing rune crystal | `i` lily pad on water | `R` reeds in shallow water |
+`m` mushrooms, walkable, glowing in caves | `g` ferns and wild flowers, walkable, swaying
+Map `features`: `[{ type: 'fountain' | 'well', x, y }]`. Fountain 3x3 tiles, well 2x2, x/y = top-left; their tiles are `B` in the rows.
+art.js: `drawFeature(ctx, feature, px, py, tick)`, sorted like buildings by its bottom row. `drawObject(ctx, ch, px, py, theme, tick = 0)` may sway.
+art.js: `drawAmbient(ctx, theme, tick, camX, camY)`: screen-space life over the world: drifting cloud shadows, butterflies, birds, falling leaves,
+pollen, chimney smoke; dust motes and drips in caves. Same inputs, same picture.
+
+fx.js, loads after art files and before sound.js: `FX = { apply(canvas, info), level, setLevel(n), levels }`
+WebGL post-processing of the finished 240x160 frame, onto its own canvas over the game canvas. `info = { scene: 'world' | 'battle' | 'menu' | 'cinematic',
+theme, tick, lights: [{ x, y, r, color }] }` in 240x160 coordinates. Levels Off, Soft, Full. With no WebGL the plain canvas shows.
+
+People: anyone who is not a trainer, the Professor, the keeper or a guard takes a step or looks around about every 4 seconds, within 2 tiles of home.
