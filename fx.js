@@ -1,6 +1,6 @@
 // Light and colour over the finished 240x160 frame, in WebGL. Text windows are found by their frame and left exactly as drawn.
 const FX = (() => {
-const W = 240, H = 160, LIGHTS = 24, MAX_SCALE = 6; // above 6x the browser scales our canvas up, still pixelated
+const W = 240, H = 160, LIGHTS = 24, MAX_SCALE = 4; // above 4x the browser scales our canvas up, still pixelated: same crisp pixels, far fewer to compute
 const SHAPE = { tint: 3, amb: 3, tone: 4, glow: 4, more: 3 };
 // tint: grade; amb: ambient light; tone: saturation, contrast, vignette, sun shafts;
 // glow: bloom of whites, fire, cool crystals, and its strength; more: battle depth, heat shimmer, strength of info.lights
@@ -113,8 +113,10 @@ void main() {
   float ui = at(mask, p).r;
   vec4 halo = at(soft, p) * .55 + at(wide, p) * .9;
   vec2 q = p;
-  q.x += sin(p.y * .7 + time * 5.) * sin(p.y * .23 - time * 3.1) * min(halo.a * 2., 1.) * more.y;
-  if (ui > .5 || at(mask, q).r > .5) q = p;
+  if (more.y > 0. && ui < .5) { // heat shimmer, never pulling in pixels of a window
+    q.x += sin(p.y * .7 + time * 5.) * sin(p.y * .23 - time * 3.1) * min(halo.a * 2., 1.) * more.y;
+    if (at(mask, q).r > .5) q = p;
+  }
   vec3 c = at(src, q).rgb, o = c;
   if (ui < .5) {
     float y = dot(o, vec3(.3, .59, .11));
@@ -194,7 +196,8 @@ function start(canvas) {
   out.style.cssText = 'position:absolute;left:0;top:0;margin:0;pointer-events:none;image-rendering:pixelated;display:none';
   // software rendering would cost more than the effects are worth, so it counts as no WebGL
   gl = out.getContext('webgl', { alpha: false, antialias: false, depth: false, stencil: false, failIfMajorPerformanceCaveat: true });
-  if (!gl) throw new Error('no WebGL');
+  const named = gl?.getParameter(gl.RENDERER) === 'WebKit WebGL' && gl.getExtension('WEBGL_debug_renderer_info');
+  if (!gl || /swiftshader|llvmpipe|basic render/i.test(gl.getParameter(named ? named.UNMASKED_RENDERER_WEBGL : gl.RENDERER))) throw new Error('no fast WebGL');
   out.addEventListener('webglcontextlost', e => { e.preventDefault(); ready = false; hide(); });
   out.addEventListener('webglcontextrestored', () => { try { build(); } catch { broken = true; } });
   canvas.after(out);

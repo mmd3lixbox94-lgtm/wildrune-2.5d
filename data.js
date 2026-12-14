@@ -310,6 +310,6 @@ const MAPS = {
     npcs: [
       { id: 'tess', x: 7, y: 6, dir: 'left', look: { ...person('#a04030', '#807060', '#504840'), long: true },
         trainer: { name: 'Climber Tess', coins: 300, team: [['stone', 12]], intro: 'Nobody reaches Brann without a warm-up!', lose: 'I slipped!', after: 'Brann hits hard but slow. Speed helps.' } },
-      { id: 'brann', x: 5, y: 3, dir: 'down', look: person('#d8d0c0', '#906040', '#403830'), gives: 'badge',
+      { id: 'brann', x: 5, y: 2, dir: 'down', look: person('#d8d0c0', '#906040', '#403830'), gives: 'badge',
         trainer: { name: 'Leader Brann', coins: 1000, team: [['stone', 13], ['water', 14], ['stone', 15]], intro: 'I am the Living Mountain! Climb me if you can!', lose: 'The mountain... bows to you.', after: 'Keep training. Final forms awaken at level 18!' } }] },
 };

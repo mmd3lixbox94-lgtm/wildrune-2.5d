@@ -143,7 +143,8 @@ function worldLights() {
     const g = GLOW[m.rows[y]?.[x]];
     if (g) lights.push({ x: x * 16 + g[0] - cx, y: y * 16 + g[1] - cy, r: g[2], color: g[3] });
   }
-  return lights.filter(l => !layers.length || l.y < 112); // none behind a text box
+  if (m.dark) lights.unshift({ x: Math.round(P.px) - cx + 8, y: Math.round(P.py) - cy + 4, r: 84, color: '#ffe0b0' });
+  return lights;
 }
 const battleLights = () => [[B.foe, 202, 40], [B.me, 40, 74]] // roughly where the tail flames are
   .filter(([s]) => !s.hide && s.mon.line === 'fire').map(([s, x, y]) => ({ x: x + s.dx, y: y + s.drop, r: 26 + 4 * s.mon.stage, color: '#ff9040' }));
@@ -479,7 +480,7 @@ function drawWorld() {
   }
   ctx.restore();
   if (typeof drawAmbient === 'function') drawAmbient(ctx, S.map, tick, cx, cy);
-  if (m.dark) {
+  if (m.dark && !effects?.level) { // the effects light the cave themselves
     const mid = Math.round(P.px) - cx + 8, eye = Math.round(P.py) - cy + 4;
     ctx.fillStyle = 'rgba(8,8,28,.3)';
     for (const r of [60, 88]) for (let y = 0; y < 160; y++) {
