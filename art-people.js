@@ -12,8 +12,8 @@ const mix = (a, b, t) => a.map((v, i) => Math.round(v + (b[i] - v) * t));
 const mul = (a, b) => a.map((v, i) => Math.min(255, Math.round(v * b[i])));
 // tones: 0 outer outline, 1 inner line, 2 shade, 3 base, 4 light, 5 shine. Shade drifts to violet, light to warm yellow
 const ramp = h => cached('ramp' + h, () => {
-  const c = rgb(h);
-  return [mix(c, [26, 12, 34], .84), mix(c, [42, 20, 54], .62), mix(mul(c, [.74, .66, .76]), [60, 40, 100], .08), c, mix(mul(c, [1.22, 1.18, 1.12]), [255, 246, 208], .14), mix(mul(c, [1.35, 1.3, 1.25]), [255, 252, 232], .46)];
+  const c = rgb(h), glare = c[2] > c[0] ? [214, 230, 255] : [255, 248, 216], lum = (c[0] + c[1] + c[2]) / 765; // dark hair must not shine grey
+  return [mix(c, [26, 12, 34], .84), mix(c, [42, 20, 54], .62), mix(mul(c, [.74, .66, .76]), [60, 40, 100], .08), c, mix(mul(c, [1.25, 1.2, 1.15]), glare, .13), mix(mul(c, [1.5, 1.4, 1.3]), glare, .12 + .4 * lum)];
 });
 const skin = h => cached('skin' + h, () => {
   const c = rgb(h);
@@ -36,7 +36,11 @@ function paint(w, h, art) {
   return canvas;
 }
 
-const mask = test => { const m = new Uint8Array(W * H); for (let i = 0; i < m.length; i++) if (test(i % W, i / W | 0)) m[i] = 1; return m; };
+const mask = (test, x0 = 0, y0 = 0, x1 = W, y1 = H) => {
+  const m = new Uint8Array(W * H);
+  for (let y = Math.max(0, Math.floor(y0)); y < Math.min(H, y1); y++) for (let x = Math.max(0, Math.floor(x0)); x < Math.min(W, x1); x++) if (test(x, y)) m[y * W + x] = 1;
+  return m;
+};
 // path text uses absolute M L Q C Z; returns a list of point lists
 const trail = d => cached('path' + d, () => {
   const out = [], tok = d.match(/[MLQCZ]|-?[\d.]+/g);
@@ -63,9 +67,9 @@ const area = d => typeof d !== 'string' ? d : (lines => mask((x, y) => {
     if (ay > Y !== by > Y && x + .5 < (bx - ax) * (Y - ay) / (by - ay) + ax) inside = !inside;
   }
   return inside;
-}))(trail(d));
-const oval = (cx, cy, rx, ry = rx) => mask((x, y) => ((x + .5 - cx) / rx) ** 2 + ((y + .5 - cy) / ry) ** 2 <= 1);
-const rect = (x, y, w, h) => mask((a, b) => a >= x && b >= y && a < x + w && b < y + h);
+}, ...[Math.min, Math.max].flatMap(f => [0, 1].map(n => f(...lines.flat().map(p => p[n]))))))(trail(d));
+const oval = (cx, cy, rx, ry = rx) => mask((x, y) => ((x + .5 - cx) / rx) ** 2 + ((y + .5 - cy) / ry) ** 2 <= 1, cx - rx, cy - ry, cx + rx, cy + ry);
+const rect = (x, y, w, h) => mask((a, b) => a >= x && b >= y && a < x + w && b < y + h, x, y, x + w, y + h);
 const join = (...m) => { m = m.map(area); return mask((x, y) => m.some(k => k[y * W + x])); };
 const flipped = (d, cx = 24) => { const m = area(d); return mask((x, y) => { const a = 2 * cx - 1 - x; return a >= 0 && a < W && m[y * W + a]; }); };
 const sym = (d, cx = 24) => join(d, flipped(d, cx));
@@ -111,7 +115,7 @@ function stroke(d, fn) {
     dots.forEach(([x, y]) => { if (x >= 0 && y >= 0 && x < W && y < H) fn(y * W + x, x, y); });
   }
 }
-const seam = (t, ...ds) => ds.forEach(d => stroke(d, i => { if (last[i]) tone[i] = t; })); // stroke inside the last shape
+const seam = (t, ...ds) => ds.forEach(d => stroke(d, i => { if (last[i] && (t === 1 || tone[i] !== 1)) tone[i] = t; })); // stroke inside the last shape
 const line = (color, d, t = 3) => stroke(d, (i, x, y) => put(x, y, color, t));
 
 // ---------- faces ----------
@@ -177,10 +181,10 @@ const PEOPLE = {
     const f = fill(S, profile(24, [7, 8.6], [18, 10], [25, 9.8], [31, 8], [36, 4], [37, 3]));
     dye(HAIR, sym('M24 28.5 L20 28.5 L17 30 L14.6 25 L13 22 L12 38 L24 38 Z')); seam(1, 'M16 29 L18 34', 'M31 29 L30 34'); to(4, 'M15 27 L16 27 L18 33 L17 33 Z');
     stamp(['bbbb......bbbb', '...b......b...'], 17);
-    eyes(19, ['................', '.kkkk......kkkk.', '.wIpjw....wIpjw.', '..ww2......ww2..', '................']);
-    stamp(['.xxxxxx..xxxxxx.', 'xx....Xxxx....Xx', '.x...X.xx....Xx.'.replace('xx....Xx', 'xx...X.x'), '.x.....xx.....x.', '.xxxxxx..xxxxxx.'], 19);
+    eyes(20, ['..kkkkk....kkkkk..', '..wIhpw....wIhpw..', '..vIppv....vIppv..', '..22222....22222..']);
+    stamp(['.xxxxxxx..xxxxxxx.', 'xx.....xxxx.....xx', '.x....Xx..x....Xx.', '.x.....x..x.....x.', '.xX....x..xX....x.', '.xxxxxxx..xxxxxxx.'], 19);
     stamp(['.4..', '.432', '.431', '.11.'], 23);
-    mouth(31, ['222222K.', '.KKKKK..', '..222...'], ['.KKKKKK.', '.KttttK.', '..KKKK..']);
+    mouth(31, ['11111KK.', '1KKKK111', '.13331..'], ['.KKKKKK.', '.KttttK.', '..KKKK..']);
     const fr = fill(k.hair, 'M13 25 L11 16 Q11 6 20 3 Q36 -1 37 14 L35 25 L34 19 L32 13 Q24 14 18 8 Q16 12 15 18 Z', { lo: [4, 1] });
     seam(2, 'M18 7 Q24 12 33 12', 'M21 6 Q27 10 35 11', 'M25 4 Q32 6 36 12'); to(5, 'M22 4 Q28 3 31 5 L29 6 Q25 5 22 6 Z'); to(4, 'M13 12 L15 9 L15 13 L13 18 Z'); drop(fr, f, 1, 1);
   },
@@ -195,7 +199,7 @@ const PEOPLE = {
     eyes(20, ['..kkkk....kkkk..', '.kkIIkk..kkIIkk.', '.wIhhIw..wIhhIw.', '.wIhpIw..wIhpIw.', '.wIppiw..wIppiw.', '.vijjiv..vijjiv.', '...kk......kk...']);
     stamp(['.1'], 29); stamp(['2.2..........2.2', '.2............2.'], 28);
     mouth(31, ['kRRRRRRRRk', '.RttkkttR.', '..RggggR..', '...RRRR...'], ['.RRRRRRRR.', '.RttkkttR.', '.RddddddR.', '..RggggR..', '...RRRR...']);
-    stamp(['.5555.', '254452', '.2222.'], 26);
+    stamp(['wwqqww', 'vvqqvv'], 26); 
     const fr = fill(k.hair, 'M11 24 L8 19 L11 18 L8 12 L12 12 L12 6 L17 7 L19 1 L24 5 L30 1 L30 6 L37 6 L35 10 L40 14 L37 17 L39 22 L36 24 L34 18 L32 21 L29 15 L26 20 L23 15 L20 20 L17 16 L14 21 Z');
     seam(2, 'M20 4 Q18 9 20 15', 'M26 6 Q25 10 26 15', 'M31 6 Q32 11 33 16', 'M14 9 Q13 13 14 18'); to(5, 'M15 11 L18 7 L18 11 L16 13 Z', 'M22 7 L24 8 L22 12 Z'); drop(fr, f, 1, 1);
   },
@@ -341,7 +345,7 @@ const PEOPLE = {
     neck(4.5, 36); torso(k.shirt, 20, 39, 6, 2);
     fill(k.shirt, 'M16 33 L12 39 L17 46 L23 50 L24 44 L19 39 Z', { lo: null }); fill(k.shirt, 'M32 33 L36 39 L31 46 L25 50 L24 44 L29 39 Z', { hi: null }); fill('#d8b058', oval(24, 45, 2.4), { lo: [1, 1], hi: [1, 1] });
     const f = fill(S, profile(24, [10, 9], [20, 10], [27, 9], [32, 6], [37, 2.6]));
-    stamp(['bbbb......bbbb', '..bbb....bbb..'], 20);
+    stamp(['bbbb......bbbb', '..bbb....bbb..'], 19);
     eyes(21, ['kkkk........kkkk', '.kkkkk....kkkkk.', '.wIpjw....wIpjw.', '..222......222..']);
     stamp(['.4..', '.432', '.431', '.11.'], 24); line(S, 'M28 25 L31 30', 1); put(29, 28, S, 4); put(27, 26, S, 4);
     mouth(31, ['.KKKKKK.', '..222...'], ['.KKKKKK.', '..KttK..', '..22....']);
@@ -435,12 +439,12 @@ const PEOPLE = {
     fill(k.pants, 'M16 43 L32 43 L34 50 L14 50 Z'); fill(k.pants, 'M13 38 L16 38 L18 44 L15 45 Z', { lo: null }); fill(k.pants, 'M35 38 L32 38 L30 44 L33 45 Z', { hi: null });
     const f = fill(S, profile(24, [8, 8.5], [19, 10.4], [26, 10.4], [31, 7.4], [35, 2.6]));
     stamp(['..bbb......bbb..', '.b............b.'], 18);
-    eyes(20, ['..kkkk....kkkk..', 'kkkkkkk..kkkkkkk', '.wIhpiw..wIhpiw.', '.wIppiw..wIppiw.', '..ijji....ijji..', '...22......22...']);
+    eyes(20, ['..kkkk....kkkk..', 'kkkIIkk..kkIIkkk', '.wIhpIw..wIhpIw.', '.wIppiw..wIppiw.', '..ijji....ijji..', '...22......22...']);
     stamp(['42', '.1'], 26); stamp(['ccc............ccc', '.cc............cc.'], 26);
     mouth(30, ['.R....R.', '..RRRR..', '...qq...'], ['..RRRR..', '..RggR..', '...RR...']);
     const fr = fill(k.hair, 'M22 4 Q8 5 10 25 Q10 29 13 31 Q15 25 15 19 Q17 20 20 19 L21 17 Q22 19 25 18 L26 15 Q28 18 33 18 Q33 25 35 31 Q38 29 38 25 Q40 5 22 4 Z', { lo: [4, 1] });
     seam(2, 'M22 5 Q16 10 16 18', 'M24 5 Q22 10 21 16', 'M26 5 Q28 10 27 15', 'M29 6 Q34 10 35 22'); to(5, 'M12 13 Q15 8 19 8 L18 11 Q15 12 12 16 Z', 'M23 8 L26 9 L26 11 L23 10 Z'); drop(fr, f, 1, 1);
-    fill('#f8d048', 'M29 9 L37 12 L37 17 L28 14 Z', { lo: [1, 1], hi: [1, 1] });
+    stamp(['..O..', '.OwO.', 'OwOOO', '.OOO.', '..O..'], 10, 9);
     [33, 37, 41].forEach((y, i) => { fill(k.hair, oval(36 - i * .6, y, 3.3 - i * .3, 2.8), { lo: [2, 1], hi: [1, 1] }); seam(2, `M34 ${y - 1} L37 ${y + 1}`); }); fill('#f8d048', rect(33, 43, 4, 2), { lo: null, hi: null }); fill(k.hair, 'M33 45 L37 45 L36 50 L34 50 Z');
   },
   mom(k) {
@@ -449,8 +453,8 @@ const PEOPLE = {
     neck(4, 35); torso(k.pants, 17, 38, 7); fill(k.shirt, 'M17 37 L24 46 L31 37 L30 50 L18 50 Z', { hi: null }); fill(S, 'M19 36 L24 43 L29 36 Z', { lo: null, hi: null }); to(2, rect(0, 0, 48, 39)); line('#f0d070', 'M19 38 Q24 44 28 38', 4);
     fill(k.pants, 'M18 36 L13 39 L18 45 L20 50 L22 50 L18 41 Z', { lo: null });
     const f = fill(S, profile(24, [8, 8.5], [19, 10], [26, 9.8], [31, 7], [36, 2.6]));
-    stamp(['...bb......bb...', '.bbb........bbb.'], 18);
-    eyes(21, ['.kkkk......kkkk.', 'kkkkkk....kkkkkk', '.wIhpw....wIhpw.', '..ijj......jji..', '...22......22...']);
+    stamp(['...bb......bb...', '.bbb........bbb.'], 17);
+    eyes(20, ['..kkkk....kkkk..', '.kkIIkk..kkIIkk.', '.wIhpIw..wIhpIw.', '..ippi....ippi..', '...22......22...']);
     stamp(['.4', '42', '.1'], 25); stamp(['cc............cc'], 27); put(19, 30, '#7c4038');
     mouth(30, ['2.......2.', '.R.....R..', '..RRRRR...', '...qqq....'], ['..RRRR..', '.RttttR.', '..RggR..', '...qq...']);
     const fr = fill(k.hair, 'M18 5 Q7 10 10 24 Q10 30 13 33 Q16 27 16 21 Q25 19 28 12 Q32 14 33 21 Q33 27 36 31 Q40 24 38 16 Q35 2 18 5 Z', { lo: [4, 1] });
@@ -481,8 +485,8 @@ const PEOPLE = {
     fill('#e8a848', 'M29 37 L36 39 L20 51 L10 51 Z', { lo: [0, 2], hi: [0, 2] }); for (let x = 12; x < 38; x += 3) seam(1, `M${x} ${52 - (x - 12) * .62} L${x - 1} ${47 - (x - 12) * .62}`);
     ears(25, 10.8, 3);
     const f = fill(S, profile(24, [8, 9], [19, 10.2], [26, 10], [31, 7.4], [35, 4], [36, 3]));
-    stamp(['bb..........bb', '.bbbb....bbbb.'], 18);
-    eyes(21, ['kkkkk......kkkkk', '.kIIkk....kkIIk.', '.wIhpw....wIhpw.', '..ijj......jji..']);
+    stamp(['bb..........bb', '.bbbb....bbbb.'], 17);
+    eyes(20, ['.kkkk......kkkk.', 'kkIIkk....kkIIkk', '.wIhpw....wIhpw.', '.wIpjw....wIpjw.', '..222......222..']);
     stamp(['.4', '42', '.1'], 25); stamp(['2.2..........2.2', '.2............2.'], 26); stamp(['55..', '555.', '.55.'], 28, -6);
     mouth(30, ['R.......', 'RRRRRRRR', '.RttttR.', '..RRRR..'], ['RRRRRRRR', '.RttttR.', '.RggggR.', '..RRRR..']);
     const fr = fill(k.hair, 'M12 24 Q9 5 25 5 Q39 6 36 24 L34 18 L31 20 L29 14 L26 19 L22 13 L19 19 L17 16 L14 22 Z'); seam(2, 'M27 6 Q22 8 22 13', 'M30 7 Q31 10 30 14', 'M20 6 Q15 10 15 17'); to(5, 'M14 12 Q16 8 20 7 L19 10 Q16 11 15 14 Z'); drop(fr, f, 1, 1);
@@ -512,8 +516,134 @@ const looks = () => cached('looks', () => ({ player: PLAYER_LOOK, ...Object.from
 const portrait = (id, talking = false, blink = false) => !Object.hasOwn(PEOPLE, id) || !looks()[id] ? null
   : cached(`face ${id} ${!!talking} ${!!blink}`, () => paint(48, 48, () => { talk = talking; shut = blink; PEOPLE[id](looks()[id]); }));
 
-const professorSprite = (talking = false, blink = false) => cached(`professor ${!!talking} ${!!blink}`, () => paint(72, 104, () => {}));
-const drawIntroBack = ctx => ctx.drawImage(cached('study', () => paint(240, 160, () => fill('#302838', rect(0, 0, 240, 160)))), 0, 0);
+// ---------- the opening scene ----------
+// thick limb through [x, y, radius] points
+const limb = (...p) => mask((x, y) => p.some(([ax, ay, ar], i) => {
+  if (!i) return false;
+  const [bx, by, br] = p[i - 1], dx = bx - ax, dy = by - ay, t = Math.max(0, Math.min(1, ((x + .5 - ax) * dx + (y + .5 - ay) * dy) / (dx * dx + dy * dy)));
+  return Math.hypot(x + .5 - ax - dx * t, y + .5 - ay - dy * t) <= ar + (br - ar) * t;
+}));
+const professorSprite = (talking = false, blink = false) => cached(`professor ${!!talking} ${!!blink}`, () => paint(72, 104, () => {
+  const k = looks().prof, suit = '#343e62', cx = 33;
+  talk = talking; shut = blink; S = skin('#f0bc94'); HAIR = ramp('#3c2c2c'); IRIS = ramp('#8c6440');
+  fill(k.hair, 'M18 22 L17 34 L21 38 L45 38 L49 34 L49 22 Z');
+  fill(S, 'M26 42 L40 42 L41 58 L33 68 L25 58 Z', { hi: null }); to(2, rect(0, 0, 72, 56)); to(3, 'M26 52 L29 54 L30 62 L26 58 Z');
+  // jacket, shirt, tie
+  fill(suit, 'M25 55 Q10 59 4 67 Q0 76 0 106 L70 106 Q71 76 64 67 Q56 59 41 55 Z', { lo: [7, 0], hi: [3, 3] });
+  seam(1, 'M10 78 Q13 90 12 104'); seam(2, 'M6 72 Q10 84 8 100', 'M18 92 Q24 96 29 97', 'M16 99 Q22 102 30 102'); to(4, 'M12 80 L14 80 L15 92 L14 100 L13 100 Z');
+  fill('#f4f2f8', 'M23 55 L33 94 L43 55 Z', { lo: [4, 0], hi: null }); seam(2, 'M29 72 L31 82', 'M38 70 L36 80');
+  fill('#b07c38', 'M30 64 L36 64 L38 84 L33 93 L28 84 Z', { lo: [2, 0], hi: [1, 1] }); for (let y = 68; y < 92; y += 5) { seam(2, `M27 ${y + 4} L38 ${y - 2}`); seam(5, `M27 ${y + 5} L32 ${y + 2}`); }
+  fill('#b07c38', 'M29 60 L37 60 L36 66 L30 66 Z', { lo: [2, 1], hi: [1, 1] });
+  fill('#f4f2f8', 'M25 52 L21 56 L27 67 L33 61 Z', { lo: null }); fill('#f4f2f8', 'M41 52 L45 56 L39 67 L33 61 Z', { lo: [2, 0], hi: null });
+  fill(suit, 'M23 53 L15 59 L12 69 L18 71 L15 75 L32 98 L33 93 L24 72 Z', { lo: [2, 1], hi: [1, 2] }); fill(suit, 'M43 53 L51 59 L54 69 L48 71 L51 75 L34 98 L33 93 L42 72 Z', { lo: [3, 1], hi: null });
+  seam(1, 'M33 94 L33 104'); fill(flat('#14141f'), rect(30, 98, 2, 2), { edge: false });
+  fill('#f4f2f8', 'M46 84 L49 80 L51 83 L54 80 L55 85 L46 87 Z', { lo: [2, 1], hi: null });
+  // head
+  fill(S, oval(18.5, 31, 3, 5), { lo: null, hi: [1, 1] }); line(S, 'M18 29 L19 33', 2);
+  fill(S, oval(47.5, 31, 3, 5), { lo: null, hi: null }); to(2, rect(0, 0, 72, 104));
+  const f = fill(S, profile(cx, [8, 10], [18, 13.4], [28, 14.2], [36, 13.2], [43, 9.4], [49, 5], [51, 4]), { lo: [4, 1], hi: [3, 3] });
+  to(3, oval(29, 17, 8, 5)); to(4, 'M22 16 Q25 12 31 12 L30 15 Q25 16 23 21 Z');
+  dye(HAIR, sym('M33 38.5 L29 38 L25 40 L22.5 37 L21 31 L18 29 L18 54 L33 54 Z', cx)); dye(S, sym('M33 41 L30 41 L29 43 L31 45.2 L33 45.2 Z', cx));
+  to(3, 'M27 38 L39 38 L41 49 L26 49 Z'); to(2, 'M38 38 L48 30 L48 50 L36 52 Z'); to(4, 'M21 33 L23 37 L24 42 L22 40 Z', 'M28 47 L33 48 L32 50 L29 49 Z'); seam(2, 'M25 41 L27 47', 'M30 47 L30 50', 'M35 47 L35 50'); seam(1, 'M40 41 L39 46');
+  stamp(['..............bbbbbb....', '....bbbbb....bbbbbbbbb..', '.bbbbbbbbb...bbb....bbb.', 'bbb....bbb..............'], 20, 0, cx);
+  stamp(['..22.', '.432.', '.432.', '.432.', '.4332', '.4332', '44332', '43331', '24222', '.1.11'], 27, 0, cx); stamp(['2........2', '.2......2.'], 36, 0, cx);
+  eyes(26, ['......................', '..222222......222222..', '.kkkkkkkk....kkkkkkkk.', '..kIhpIk......kIhpIk..', '..wIppiw......wIppiw..', '...2112........2112...', '......................'], 0, cx);
+  mouth(40, ['.......KK.', '.....KKK..', '.KKKKK....', '..24432...', '...222....'], ['.......K..', '.KKKKKKK..', '.KttttttK.', '..KddddK..', '...KggK...'], 0, cx);
+  stampGlasses(cx);
+  // swept hair with a side part
+  const fr = fill(k.hair, 'M18 33 Q15 22 18 14 Q21 5 33 4 Q35 1 41 3 Q50 5 50 17 Q50 27 48 33 L46 25 L45 18 Q37 19 30 15 Q26 13 25 10 Q23 14 22 20 L20 26 Z', { lo: [5, 1], hi: [3, 2] });
+  seam(2, 'M25 9 Q31 15 44 16', 'M27 7 Q35 13 47 14', 'M31 5 Q39 9 48 11', 'M37 3 Q44 5 48 9', 'M22 10 Q19 16 19 25'); seam(4, 'M28 8 Q34 12 42 12.5', 'M33 6 Q38 8 43 9'); to(5, 'M29 7 Q35 6 40 8 L41 10 Q35 9 31 9 Z'); to(4, 'M19 15 L21 12 L21 18 L19 23 Z');
+  drop(fr, f, 1, 2);
+  // raised arm, cuff and the hand at his glasses
+  const arm = fill(suit, limb([67, 103, 9], [64, 84, 8], [58, 64, 6]), { lo: [5, 0], hi: [2, 1] }); seam(2, 'M57 86 Q62 88 69 85', 'M58 80 Q63 83 70 79', 'M59 92 L66 95'); seam(1, 'M56 96 Q62 93 70 94'); to(4, 'M55 70 L57 70 L60 84 L58 84 Z');
+  drop(arm, null, -2, 1);
+  fill('#f4f2f8', 'M51 60 L62 56 L64 61 L53 65 Z', { lo: [3, 0], hi: null }); put(60, 60, '#f0c860', 5);
+  fill(S, 'M52 59 Q48 52 51 45 Q55 41 61 44 Q65 50 61 57 Z', { lo: [4, 1], hi: [1, 2] });
+  fill(S, limb([52, 51, 2.3], [48.6, 44, 2], [47.4, 37.5, 1.6]), { lo: [2, 0], hi: [1, 1] }); // thumb
+  fill(S, limb([62, 49, 2.4], [64, 42, 2.2], [60, 39, 2]), { lo: [2, 1], hi: [1, 1] }); fill(S, limb([60, 47, 2.5], [61.5, 39, 2.3], [57, 35.5, 2]), { lo: [2, 1], hi: [1, 1] }); // curled fingers
+  fill(S, limb([56, 46, 2.7], [56, 37, 2.4], [49, 28.5, 1.8]), { lo: [2, 1], hi: [1, 1] }); put(49, 28, S, 5); put(50, 28, S, 5); // index finger on the frame
+  seam(2, 'M54 37 L57 36'); last = area('M51 45 L62 45 L62 57 L52 58 Z'); seam(2, 'M55 49 L54 54', 'M59 49 L59 53');
+}));
+function stampGlasses(cx) {
+  const frame = flat('#1c1828'), lit = flat('#6c6c88');
+  for (const x of [cx - 13, cx + 2]) {
+    [[0, 0, 11, 1], [0, 8, 11, 1], [0, 1, 1, 7], [10, 1, 1, 7]].forEach(([a, b, w, h]) => fill(frame, rect(x + a, 25 + b, w, h), { edge: false }));
+    fill(lit, rect(x + 1, 25, 5, 1), { edge: false });
+    put(x + 9, 26, '#f8fcff'); put(x + 8, 26, '#f8fcff'); put(x + 9, 27, '#f8fcff'); put(x + 1, 31, '#f8fcff'); put(x + 1, 32, '#f8fcff'); put(x + 2, 32, flat('#c8e4f4'));
+  }
+  fill(frame, rect(cx - 2, 26, 4, 2), { edge: false }); line(frame, `M${cx - 16} 27 L${cx - 13} 27`); line(frame, `M${cx + 13} 27 L${cx + 16} 27`);
+}
+
+// his study: painted in plain daylight tones, then every pixel is relit from the desk lamp with ordered dithering
+const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
+const study = () => {
+  let seed = 7, keep = 0;
+  const rnd = n => (seed = seed * 1103515245 + 12345 & 0x7fffffff) / 0x7fffffff * n | 0;
+  const block = (color, x, y, w, h, o) => fill(color, rect(x, y, w, h), o), bar = (color, x, y, w, h, t = 3) => { for (let b = y; b < y + h; b++) for (let a = x; a < x + w; a++) put(a, b, color, t); };
+  // panelled wall
+  bar('#5c5470', 0, 0, 240, 112);
+  for (let x = 4; x < 240; x += 9) { bar('#5c5470', x, 0, 1, 104, 2); if (x % 2) for (let y = 4; y < 78; y += 12) { put(x + 4, y + 3, '#5c5470', 4); put(x + 3, y + 4, '#5c5470', 4); put(x + 5, y + 4, '#5c5470', 4); put(x + 4, y + 5, '#5c5470', 2); } }
+  bar('#70503c', 0, 82, 240, 3, 4); bar('#70503c', 0, 85, 240, 27); for (let x = 2; x < 240; x += 22) { block('#70503c', x, 88, 18, 15, { lo: [2, 2], hi: [1, 1] }); }
+  // bookcases
+  const SPINES = ['#a04848', '#487890', '#508058', '#b08840', '#785890', '#88604c', '#4c5c98', '#b8a888', '#98485c', '#3c7878'];
+  const shelf = (x0, w) => {
+    bar('#7c5438', x0, 0, w, 106); bar('#3c2838', x0 + 3, 3, w - 6, 100, 2);
+    for (let y = 22; y < 106; y += 21) {
+      for (let x = x0 + 4; x < x0 + w - 5;) {
+        const kind = rnd(12), bw = 3 + rnd(4), bh = 12 + rnd(6), c = SPINES[rnd(SPINES.length)];
+        if (x + bw > x0 + w - 4) break;
+        if (kind === 0 && x + 10 < x0 + w - 4) { // a stack lying flat
+          for (let j = 0; j < 3; j++) { bar(SPINES[rnd(10)], x + j % 2, y - 3 - j * 3, 9, 3); bar(SPINES[rnd(10)], x + j % 2, y - 1 - j * 3, 9, 1, 2); }
+          x += 11; continue;
+        }
+        if (kind === 1 && x + 9 < x0 + w - 4) { // a keepsake: globe, specimen jar or carved rune stone
+          if (keep++ % 3 === 0) { fill('#4888a8', oval(x + 4.5, y - 7, 4.4), { lo: [2, 1], hi: [1, 1] }); dye('#70a868', oval(x + 3, y - 8, 2, 1.6), oval(x + 6, y - 5, 1.6)); bar('#b08840', x + 4, y - 2, 1, 1); bar('#b08840', x + 2, y - 1, 5, 1); x += 11; continue; }
+          if (keep % 3 === 2) { fill('#80c0a0', rect(x + 1, y - 10, 7, 10), { lo: [2, 0], hi: [1, 1] }); bar('#a07850', x + 1, y - 12, 7, 2); bar('#e8a040', x + 3, y - 6, 3, 3); put(x + 4, y - 7, '#e8a040', 4); x += 10; continue; }
+          fill('#98a0a8', oval(x + 4.5, y - 5.5, 4.6, 6), { lo: [2, 1], hi: [1, 1] }); line('#58e0d0', `M${x + 4} ${y - 9} L${x + 4} ${y - 3}`, 4); line('#58e0d0', `M${x + 2} ${y - 6} L${x + 4} ${y - 8} L${x + 6} ${y - 6}`, 4);
+          x += 11; continue;
+        }
+        if (kind === 2) { x += 3; continue; }
+        bar(c, x, y - bh, bw, bh); bar(c, x, y - bh, 1, bh, 4); bar(c, x + bw - 1, y - bh, 1, bh, 1); bar(c, x, y - bh, bw, 1, 5);
+        if (kind > 5) { bar('#e8c060', x + 1, y - bh + 3, bw - 2, 1); bar('#e8c060', x + 1, y - 4, bw - 2, 1); }
+        if (kind > 9) bar('#f0e4c8', x + 1, y - bh + 5, bw - 2, 3);
+        x += bw;
+      }
+      bar('#7c5438', x0 + 2, y, w - 4, 2, 4); bar('#7c5438', x0 + 2, y + 2, w - 4, 1, 1);
+    }
+    bar('#7c5438', x0, 0, 2, 106, 4); bar('#7c5438', x0 + 2, 3, 1, 103, 1); bar('#7c5438', x0 + w - 3, 3, 1, 103, 4); bar('#7c5438', x0 + w - 1, 0, 1, 106, 1);
+  };
+  shelf(0, 52); shelf(194, 46);
+  // chalkboard
+  fill('#8c6040', rect(57, 8, 132, 66), { lo: [2, 2], hi: [1, 1] }); fill('#3c6458', rect(60, 11, 126, 60), { lo: null, hi: null });
+  for (let i = 0; i < 260; i++) put(62 + rnd(122), 13 + rnd(56), '#3c6458', 4); // smeared chalk
+  const chalk = (d, c = '#c8dcd0') => line(c, d, 4);
+  chalk('M70 20 L70 38 M63 27 L70 20 L77 27 M63 31 L70 38 L77 31'); chalk('M64 46 L76 46 M70 46 L70 56 M65 56 L70 51 L75 56'); chalk('M64 63 L80 63 M64 66 L74 66');
+  chalk('M78 29 L86 22', '#f0c070'); chalk('M78 50 L88 54', '#f0c070');
+  chalk('M167 20 Q158 22 160 31 Q163 38 170 36 Q178 33 176 25 Q173 19 167 20'); chalk('M168 22 L168 34 M163 28 L173 28 M164 24 L172 32'); chalk('M160 44 L166 40 L172 47 L179 41', '#f0c070'); chalk('M158 54 L180 54 M158 58 L174 58 M158 62 L178 62');
+  [[166, 40], [172, 47], [179, 41], [160, 44]].forEach(([x, y]) => bar('#f0c070', x - 1, y - 1, 2, 2, 4));
+  fill('#f0e4c8', 'M148 56 L157 55 L158 68 L149 69 Z', { lo: null, hi: null }); line('#a07858', 'M150 60 L155 59.5'); line('#a07858', 'M150 63 L155 62.5'); put(153, 56, '#e05848');
+  bar('#8c6040', 57, 74, 132, 2, 2); bar('#f4f4f0', 84, 73, 5, 1, 4); bar('#f0c070', 91, 73, 4, 1, 4); bar('#8890a0', 166, 72, 9, 2);
+  // desk with the quiet area for the text box
+  bar('#885c40', 0, 104, 240, 5, 4); bar('#885c40', 0, 104, 240, 1, 5); bar('#885c40', 0, 109, 240, 3, 2); bar('#54384a', 0, 112, 240, 48, 2); bar('#54384a', 0, 112, 240, 1, 1);
+  // lamp
+  const glowing = [];
+  fill('#b88838', rect(211, 88, 3, 14), { lo: [1, 0], hi: [1, 0] }); fill('#b88838', 'M203 106 Q204 101 212.5 101 Q221 101 222 106 Z', { lo: [4, 0], hi: [1, 1] });
+  glowing.push(fill('#e8b050', 'M205 73 L220 73 L227 89 L198 89 Z', { lo: null, hi: null })); seam(4, 'M209 74 L206 88', 'M216 74 L219 88'); to(5, 'M208 80 L217 80 L220 88 L205 88 Z'); glowing.push(fill(flat('#fff4c8'), rect(200, 89, 25, 1), { edge: false }));
+  // open book, mug and loose papers on the left
+  fill('#a04848', 'M12 99 L46 99 L48 106 L10 106 Z', { lo: null, hi: null }); fill('#f0e4c8', 'M14 97 Q22 94 29 98 Q36 94 44 97 L46 104 Q36 101 29 104 Q22 101 12 104 Z', { lo: null, hi: [2, 1] }); seam(2, 'M29 98 L29 104', 'M17 99 L26 100', 'M17 101 L26 102', 'M32 100 L41 99', 'M32 102 L42 101');
+  fill('#487890', rect(54, 96, 8, 10), { lo: [2, 0], hi: [1, 1] }); line('#487890', 'M62 98 L64 99 L64 102 L62 103', 2);
+  // relight
+  const glow = new Uint8Array(W * H); glowing.forEach(m => m.forEach((v, i) => { glow[i] |= v; }));
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const i = y * W + x;
+    if (glow[i]) continue;
+    const lamp = Math.hypot((x - 212) * .8, y - 88), back = Math.hypot((x - 120) * .62, (y - 44) * .9);
+    let l = y >= 112 ? 0 : Math.max(1.1 - lamp / 40, -.15 - back / 48, -2.1);
+    if (y > 103 && y < 112) l = Math.max(l, -.7);
+    tone[i] = Math.max(0, Math.min(5, tone[i] + Math.floor(l + (BAYER[y % 4 * 4 + x % 4] + .5) / 16)));
+  }
+};
+const drawIntroBack = ctx => ctx.drawImage(cached('study', () => paint(240, 160, study)), 0, 0);
 
 return { professorSprite, drawIntroBack, portrait };
 })();

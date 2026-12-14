@@ -8,10 +8,10 @@ const PLAIN = [1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 const LOOKS = {
   outdoor: [1.07, 1, .9, 1, 1, 1, 1.04, .16, .32, .42, .6, .5, 0, .9, 0, 0, .3],
   indoor: [1.05, 1.01, .95, 1, 1, 1, 1.06, .08, .28, 0, .1, .4, 0, .7, 0, 0, .6],
-  cave: [.93, .98, 1.1, .5, .56, .8, 1.1, .1, .34, 0, .5, 1, 1.2, 1.2, 0, 0, 1.25],
-  battle: [1.03, 1.01, .97, 1, 1, 1, 1.1, .14, .26, 0, .15, 1, 0, 1, 1, 0, .6],
-  caveBattle: [.97, .98, 1.08, .8, .84, 1, 1.1, .14, .36, 0, .15, 1.1, 1, 1.1, 1, 0, .8],
-  cinematic: [1.05, 1, .95, 1, 1, 1, 1.1, .2, .5, 0, .4, 1.3, 0, 1.4, 0, 1, .8],
+  cave: [.97, .98, 1.05, .56, .6, .78, 1.1, .1, .34, 0, .5, 1, .9, 1.1, 0, 0, 1.5],
+  battle: [1.04, 1, .96, 1, 1, 1, 1.04, .16, .26, 0, .15, 1.6, 0, 1.3, 1, 0, .6],
+  caveBattle: [.97, .98, 1.08, .8, .84, 1, 1.1, .14, .36, 0, .15, 1.6, 1, 1.2, 1, 0, .8],
+  cinematic: [1.05, 1, .95, 1, 1, 1, 1.1, .2, .5, 0, .5, 2, 0, 3.2, 0, 1, .8],
   menu: [1, 1, 1, 1, 1, 1, 1, 0, .06, 0, 0, 0, 0, 0, 0, 0, 0],
 };
 
@@ -97,11 +97,13 @@ void main() {
   l += vec3(1, .86, .56) * smoothstep(.5, .95, ray) * (1. - smoothstep(130., 350., far)) * tone.w;
   l += mix(vec3(-.04, 0, .06), vec3(.05, .01, -.06), smoothstep(20., 112., p.y)) * more.x;
   l += vec3(.12, .1, .06) * more.x * (exp(-dot((p - vec2(184, 60)) / vec2(50, 40), (p - vec2(184, 60)) / vec2(50, 40))) + exp(-dot((p - vec2(60, 92)) / vec2(58, 40), (p - vec2(60, 92)) / vec2(58, 40))));
+  vec3 pools = vec3(0);
   for (int i = 0; i < ${LIGHTS}; i++) {
     float k = max(0., 1. - length(p - spots[i].xy) / spots[i].z);
     float beat = 1. + .05 * sin(time * 2.3 + spots[i].w) + .03 * sin(time * 5.1 + spots[i].w * 2.);
-    l += colors[i] * k * k * (3. - 2. * k) * beat * more.z;
+    pools += colors[i] * colors[i] * k * k * (3. - 2. * k) * beat;
   }
+  l += pools * more.z / (1. + pools * .7); // a cluster of lights must not burn out
   l *= 1. - tone.z * smoothstep(.1, .62, dot(v, v) * 1.5);
   gl_FragColor = vec4(l * .5 + (hash(p) - .5) / 255., 1);
 }`,
@@ -122,7 +124,9 @@ void main() {
     o *= l;
     o = mix(o, l * .72, clamp(dot(l - 1., vec3(.4)), 0., .3) * smoothstep(.1, .5, y)); // strong light washes colour out instead of turning it neon
     o += at(mask, p).g * glow.x * vec3(.5, .42, .3);
-    o += halo.rgb * glow.w * (1. - min(o, 1.) * .7);
+    vec3 h = halo.rgb * glow.w;
+    float m = min(1., max(o.r, max(o.g, o.b)));
+    o += h / (1. + h) * (1. - .85 * m) * (.4 + .6 * smoothstep(0., .35, m)); // bright art keeps its detail and dark outlines stay dark
     o += (hash(gl_FragCoord.xy) - .5) / 255.;
   }
   gl_FragColor = vec4(o, 1);

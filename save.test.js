@@ -37,7 +37,7 @@ vm.runInThisContext(`(assert) => {
   set('x', ...counts); set('y', ...counts);
   set('dir', undefined, 'north', '__proto__', ['up']);
   // A spot that is now a tree, or off the map, keeps the progress and starts in town
-  for (const spot of [{ x: 0, y: 0 }, { x: 999, y: 999 }]) assert.deepStrictEqual(read({ ...good(), ...spot }), { ...good(), map: 'town', ...MAPS.town.start });
+  for (const spot of [{ x: 0, y: 0 }, { x: 999, y: 999 }]) assert.deepStrictEqual(read({ ...late, ...spot }), { ...late, map: 'town', ...MAPS.town.start });
   set('coins', ...counts); set('items', undefined, null, [], 3); set('items.rune', ...counts, 100);
   set('flags', undefined, null, [], 'x', {}, { starter: 1 }, { starter: true, moon: true }, { starter: true, constructor: true }, { starter: true, sable: true }, { starter: true, badge: true });
   bad('proto flag', s => JSON.stringify(s).replace('"pim":true', '"__proto__":true'));
