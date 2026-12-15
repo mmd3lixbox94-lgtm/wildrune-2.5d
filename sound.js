@@ -94,6 +94,25 @@ const SFX = {
 };
 const sfx = name => play(SFX[name]);
 
+// Move sounds: tier 0 = light, 1 = medium, 2 = the strongest moves (they also get a deep rumble)
+const MOVE_SOUND = {
+  fire: t => [['noise', [600, 2400, 900], .35 + .25 * t, 1 + .5 * t], ['sawtooth', [110, 220, 90], .3 + .2 * t, .25 + .1 * t]],
+  water: t => [['noise', [3000, 1200, 2600], .4 + .25 * t, .9 + .4 * t], ['sine', [300, 700, 250], .3 + .2 * t, .5, 0, [18, .2]]],
+  leaf: t => [['noise', [5000, 3000, 5000], .3 + .2 * t, .6 + .3 * t, 0, null, 30], ['triangle', [500, 800, 600], .25 + .2 * t, .35]],
+  storm: t => [['square', [1600, 400, 1800, 300], .18 + .15 * t, .3 + .1 * t, 0, [60, .3]], ['noise', [6000, 2000], .2 + .25 * t, 1 + .5 * t, .05]],
+  stone: t => [['noise', [400, 150], .35 + .3 * t, 1.4 + .5 * t], ['triangle', [90, 40], .4 + .3 * t, .9]],
+  plain: t => [['noise', [2000, 600], .15 + .1 * t, .8], ['square', [600, 900], .08, .2]],
+};
+const RAISE = [440, 554, 659, 880].map((f, i) => ['triangle', [f, f * 1.3], .12, .4, i * .07]);
+const LOWER = [660, 520, 390, 300].map((f, i) => ['square', [f, f * .7], .12, .22, i * .08]);
+function moveSfx(id) {
+  const m = MOVES[id];
+  if (!m.power) return play(m.heal ? SFX.heal : m.by > 0 ? RAISE : LOWER);
+  const t = m.power >= 95 ? 2 : m.power >= 65 ? 1 : 0, notes = MOVE_SOUND[m.type](t);
+  if (t === 2) notes.push(['sine', [70, 30], 1, 1], ['noise', [300, 80], .9, 1.6, .2]);
+  play(notes);
+}
+
 // Ignarok: long, layered and far deeper than any cry.
 const roar = () => play([
   ['sawtooth', [70, 135, 150, 120, 48], 3, .8, 0, [7, .06], 31],
@@ -212,7 +231,8 @@ let musicScene = 'title'; // set by game.js for the scenes that are not the worl
 let band = null, echoSend = null, pulses = {}, playing = '', step8 = 0, nextAt = 0;
 
 function currentTrack() {
-  if (view === drawBattle && B) return !B.trainer ? (B.foe.mon.line === 'ignarok' ? 'ignarok' : 'wild') : ['brann', 'cinda', 'sable2'].includes(B.trainer.id) ? 'leader' : 'trainer';
+  if (view === drawBattle && B) return !B.trainer ? (B.foe.mon.line === 'ignarok' ? 'ignarok' : 'wild')
+    : B.trainer.id.startsWith('sable') ? 'rival' : look(S.map) === 'gym' ? 'gymfight' : 'trainer';
   if (view === drawWorld && S) return ZONE_TRACK[S.map] || 'indoor';
   return musicScene;
 }
@@ -269,8 +289,41 @@ function eighth(t, n, at, len) {
   if (t.drips && Math.random() < .07) voice('sine', degree(t, 1 + Math.floor(Math.random() * 7), 2), at + Math.random() * len, .08, .07, { echo: .6 });
 }
 
+// Recorded piano pieces: [file, bpm, loop start bar, loop end bar]. After the intro each one loops
+// through its main sections and skips its closing run, so it lasts as long as the scene does.
+const PIANO_TRACKS = { title: ['runebreaker', 168, 2, 26], gymfight: ['cinder-duel', 152, 2, 26], rival: ['last-light', 138, 2, 34] };
+const pianoBuffers = {};
+let piano = null; // { name, src, gain } while a recording plays
+function pianoBuffer(file) {
+  if (!(file in pianoBuffers) && typeof PIANO !== 'undefined' && PIANO[file]) {
+    pianoBuffers[file] = null;
+    const bytes = Uint8Array.from(atob(PIANO[file]), c => c.charCodeAt(0));
+    audio.decodeAudioData(bytes.buffer).then(b => { pianoBuffers[file] = b; }, () => {});
+  }
+  return pianoBuffers[file];
+}
+function pianoFor(name) {
+  if (piano && piano.name !== name) { // fade out, never cut
+    piano.gain.gain.setTargetAtTime(0, audio.currentTime, .12);
+    piano.src.stop(audio.currentTime + .8);
+    piano = null;
+  }
+  const p = PIANO_TRACKS[name];
+  if (!p || piano) return !!p;
+  const buf = pianoBuffer(p[0]);
+  if (!buf) return true; // still decoding: stay quiet a moment rather than play the chiptune
+  const bar = 240 / p[1], src = audio.createBufferSource(), gain = audio.createGain();
+  src.buffer = buf; src.loop = true; src.loopStart = p[2] * bar; src.loopEnd = Math.min(p[3] * bar, buf.duration);
+  gain.gain.value = .8;
+  src.connect(gain).connect(master);
+  src.start();
+  piano = { name, src, gain };
+  return true;
+}
+
 function playMusic() {
-  if (!audio || document.hidden) return;
+  if (!audio) return;
+  if (document.hidden) { if (piano) pianoFor(null); return; } // quiet in a hidden tab, like the chiptune
   if (!band) {
     band = audio.createGain(); band.gain.value = .35; band.connect(master);
     const delay = audio.createDelay(1), back = audio.createGain();
@@ -280,6 +333,7 @@ function playMusic() {
     pulses = { pulse25: pulse(.25), pulse12: pulse(.125) };
   }
   const name = currentTrack();
+  if (pianoFor(name)) { playing = name; return; }
   if (name !== playing) { playing = name; step8 = 0; nextAt = audio.currentTime + .08; }
   if (nextAt < audio.currentTime) nextAt = audio.currentTime + .05; // back from a hidden tab
   const t = TRACKS[name];

@@ -980,11 +980,16 @@ function drawWeather() {
   if (storm && !calm.matches && (t < 3 || t > 7 && t < 10)) { ctx.fillStyle = 'rgba(236,240,255,.4)'; ctx.fillRect(0, 0, 240, 112); }
 }
 function drawBattle() {
+  ctx.save();
+  if (B.shake > 0) ctx.translate(tick % 4 < 2 ? 2 : -2, tick % 6 < 3 ? 1 : 0);
   ctx.drawImage(scenes[S.map] ??= battleScene(S.map), 0, 0);
   if (outdoors()) drawSky(nightness() * .8, duskness(), 112);
+  if (B.dim > .02) { ctx.fillStyle = `rgba(14,8,28,${B.dim})`; ctx.fillRect(-4, -4, 248, 120); } // the strongest moves darken the field
   if (B.showTrainer) ctx.drawImage(personPicture(B.trainer.id) || personSprite(B.trainer.look, 'down', 0), 136, -10);
   drawSide(B.foe, 136, -10, false);
-  drawSide(B.me, 12, 24 + B.me.mon.stage * 5, true); // the biggest ones stand closer to the camera
+  drawSide(B.me, 12, 16, true); // feet on the text box: every back picture fits 96 wide and 70 tall
+  drawParts();
+  ctx.restore();
   if (B.weather) drawWeather();
   drawInfo(B.foe, 8, 10, false);
   drawInfo(B.me, 130, 79, true);
@@ -1015,16 +1020,176 @@ async function drain() {
   }
 }
 
+
+// ---- move effects: each move has a short frame-by-frame script that spawns particles ----
+const rr = (a, b) => a + Math.random() * (b - a);
+const fxAt = side => side === B.me ? { x: 60, y: 76 } : { x: 184, y: 44 }; // the middle of each Runekin
+const part = o => B.parts.push({ trail: false, vx: 0, vy: 0, ay: 0, drag: 1, life: 0, max: 12, size: 2, kind: 'dot', color: '#fff', ...o });
+const between = (A, D, k, arc = 0) => ({ x: A.x + (D.x - A.x) * k, y: A.y + (D.y - A.y) * k - Math.sin(k * Math.PI) * arc });
+const spray = (P, n, colors, o = {}) => {
+  for (let i = 0; i < n; i++) {
+    const a = rr(0, Math.PI * 2), s = rr(o.min ?? .8, o.speed ?? 2.5);
+    part({ x: P.x + rr(-3, 3), y: P.y + rr(-3, 3), vx: Math.cos(a) * s, vy: Math.sin(a) * s - (o.up ?? 0), ay: o.ay ?? 0, drag: o.drag ?? .9, max: Math.round(rr(10, o.max ?? 18)), size: o.size ?? 2, kind: o.kind ?? 'dot', color: pick(colors) });
+  }
+};
+const ring = (P, color, grow = 1.6, max = 12, r = 3) => part({ x: P.x, y: P.y, kind: 'ring', color, grow, max, r });
+const bolt = (x, y, x2, y2, color = '#fff070', max = 7) => part({ x, y, x2, y2, kind: 'bolt', color, max, seed: Math.random() * 1e4 });
+const flash = (c, a) => { B.flash = { c, a }; };
+const FXC = { fire: ['#f8d050', '#f08830', '#e04820', '#fff0a0'], water: ['#68b8f8', '#a8e0ff', '#ffffff', '#3888d8'], leaf: ['#78c850', '#a8e070', '#408838', '#d8f0a0'],
+  storm: ['#fff070', '#ffffff', '#f8d838', '#a0d8ff'], stone: ['#a08868', '#806850', '#c8b090', '#5c4a3a'], plain: ['#ffffff', '#f8f0d0', '#fff8a0'] };
+// a projectile from start to start + dur; hit() runs on the frame after it lands
+const fly = (t, A, D, start, dur, arc, each, hit) => { const k = (t - start) / dur; if (k >= 0 && k <= 1) { const P = between(A, D, k, arc); each(P, k); part({ ...P, vx: rr(-.3, .3), vy: rr(-.3, .3), size: 2, max: 8, color: pick(B.fxc), trail: true }); } if (t === start + dur + 1) hit?.(); };
+const stream = (t, A, D, until, colors, size, reach) => { if (t < until) for (let i = 0; i < 5; i++) part({ x: A.x + rr(-4, 4), y: A.y + rr(-4, 4), vx: (D.x - A.x) / reach + rr(-.5, .5), vy: (D.y - A.y) / reach + rr(-.5, .5), size, max: reach + 2, color: pick(colors) }); };
+const fireball = P => { part({ ...P, size: 4, max: 2, color: '#fff0a0', glow: '#f08830' }); part({ ...P, vx: rr(-.4, .4), vy: rr(-.9, -.2), color: pick(FXC.fire), max: 9 }); };
+const MOVE_FX = {
+  bump: { len: 10, run: (t, A, D) => { if (t === 4) { part({ ...D, kind: 'star', color: '#fff8d0', max: 9 }); spray(D, 8, FXC.plain); } } },
+  dash: { len: 12, run: (t, A, D) => {
+    if (t < 8) for (let i = 0; i < 3; i++) { const P = between(A, D, rr(0, .7)); part({ x: P.x, y: P.y + rr(-14, 14), vx: (D.x - A.x) / 6, vy: (D.y - A.y) / 6, kind: 'streak', color: '#ffffff', max: 5 }); }
+    if (t === 8) { part({ ...D, kind: 'star', color: '#ffffff', max: 10 }); spray(D, 10, FXC.plain, { speed: 3 }); } } },
+  cinder: { len: 26, run: (t, A, D) => { for (let j = 0; j < 3; j++) fly(t, A, D, j * 4, 12, 16, fireball, () => { spray(D, 9, FXC.fire, { up: .6 }); ring(D, '#f08830'); }); } },
+  flame: { len: 22, run: (t, A, D) => {
+    stream(t, A, D, 14, FXC.fire, 3, 10);
+    if (t > 10 && t < 20) spray({ x: D.x + rr(-10, 10), y: D.y + rr(-8, 8) }, 3, FXC.fire, { up: 1, speed: 1.5 });
+    if (t === 14) { ring(D, '#f8d050', 2); flash('#f08830', .25); } } },
+  inferno: { len: 30, run: (t, A, D) => {
+    if (t < 24) for (let i = 0; i < 2; i++) { const a = t * .5 + i * Math.PI; part({ x: D.x + Math.cos(a) * 26, y: D.y + 22 + Math.sin(a) * 7, vy: -rr(1, 2), size: 3, max: 14, color: pick(FXC.fire) }); }
+    if (t === 22) { spray(D, 24, FXC.fire, { speed: 3.5, size: 3 }); ring(D, '#fff0a0', 2.4, 14); ring(D, '#e04820', 1.6, 14); flash('#f08830', .45); B.shake = 10; } } },
+  skyfire: { len: 34, run: (t, A, D) => {
+    for (let j = 0; j < 4; j++) fly(t, { x: D.x + 70 - j * 40, y: -24 }, D, j * 6, 10, 0, P => { part({ ...P, size: 5, max: 2, color: '#fff0a0', glow: '#e04820' }); for (let i = 0; i < 2; i++) part({ ...P, vx: rr(-.6, .6), vy: rr(-1, 0), color: pick(FXC.fire), max: 10, size: 3 }); },
+      () => { spray(D, 14, FXC.fire, { speed: 3.2, size: 3 }); ring(D, '#f8d050', 2.2); B.shake = 8; if (j === 3) flash('#f8a040', .55); }); } },
+  jet: { len: 20, run: (t, A, D) => {
+    stream(t, A, D, 13, FXC.water, 2, 7);
+    if (t > 7 && t < 17) spray({ x: D.x + rr(-6, 6), y: D.y + rr(-4, 4) }, 4, FXC.water, { up: 2.2, ay: .3, drag: .97, speed: 1.8 });
+    if (t === 9) ring(D, '#a8e0ff', 2); } },
+  riptide: { len: 30, run: (t, A, D) => {
+    fly(t, A, D, 0, 8, 0, P => { part({ ...P, size: 5, max: 2, color: '#a8e0ff', glow: '#3888d8' }); part({ ...P, color: pick(FXC.water), max: 8 }); });
+    if (t >= 9 && t < 26) for (let i = 0; i < 3; i++) { const a = t * .55 + i * 2.1, r = 26 - (t - 9); part({ x: D.x + Math.cos(a) * r, y: D.y + Math.sin(a) * r * .6, vx: -Math.sin(a) * 1.5, vy: Math.cos(a), size: 2, max: 8, color: pick(FXC.water) }); }
+    if (t === 26) { spray(D, 16, FXC.water, { up: 2, ay: .3, drag: .97, speed: 2.5 }); ring(D, '#ffffff', 2); } } },
+  abyss: { len: 32, run: (t, A, D) => {
+    if (t === 0) part({ x: D.x, y: D.y, kind: 'wave', color: '#3888d8', max: 30 });
+    if (t < 26) part({ x: D.x + rr(-40, 40), y: D.y + 30, vy: -rr(1, 2.5), size: rr(2, 4) | 0, max: 16, color: '#d8f4ff' });
+    if (t === 15) { spray(D, 22, FXC.water, { up: 2.5, ay: .3, drag: .97, speed: 3 }); flash('#3888d8', .35); B.shake = 8; } } },
+  dart: { len: 24, run: (t, A, D) => { for (let j = 0; j < 3; j++) fly(t, { x: A.x, y: A.y + j * 6 - 6 }, D, j * 3, 10, 6, P => part({ ...P, kind: 'leaf', max: 2, color: '#78c850' }), () => spray(D, 6, FXC.leaf, { kind: 'leaf', ay: .1 })); } },
+  root: { len: 34, run: (t, A, D) => {
+    if (t < 12) for (let i = 0; i < 2; i++) part({ x: D.x + rr(-24, 24), y: D.y + 34, vy: -rr(2, 3.2), drag: .95, size: 2, max: 14, color: pick(['#408838', '#68a840', '#2c6028']) });
+    if (t === 12) spray(D, 10, FXC.leaf);
+    if (t >= 14 && t < 28 && t % 2 === 0) part({ x: D.x + rr(-6, 6), y: D.y + rr(-6, 6), vx: (A.x - D.x) / 14, vy: (A.y - D.y) / 14, size: 3, max: 15, color: '#c8f890', glow: '#68c840' });
+    if (t === 30) for (let i = 0; i < 4; i++) part({ x: A.x + rr(-14, 14), y: A.y + rr(-6, 10), vy: -.8, kind: 'plus', color: '#78e060', max: 14 }); } },
+  elder: { len: 32, run: (t, A, D) => {
+    if (t < 24) for (let i = 0; i < 3; i++) { const a = t * .4 + i * 2.1, r = 44 - t * 1.4; part({ x: D.x + Math.cos(a) * r, y: D.y + Math.sin(a) * r * .7, vx: -Math.sin(a) * 2, vy: Math.cos(a) * 1.4, kind: 'leaf', max: 7, color: pick(FXC.leaf) }); }
+    if (t === 24) { spray(D, 22, FXC.leaf, { speed: 3.4, kind: 'leaf' }); ring(D, '#d8f0a0', 2.4, 14); flash('#78c850', .35); B.shake = 6; } } },
+  peck: { len: 16, run: (t, A, D) => { if (t % 4 === 0 && t < 12) { const x = D.x + rr(-14, 14); bolt(x, D.y - 26, D.x + rr(-6, 6), D.y + rr(-4, 6), '#fff070', 5); spray(D, 5, FXC.storm, { speed: 2 }); } } },
+  gale: { len: 20, run: (t, A, D) => {
+    if (t < 10) for (let i = 0; i < 2; i++) { const P = between(A, D, rr(0, .8)); part({ x: P.x, y: P.y + rr(-12, 12), vx: (D.x - A.x) / 8, vy: (D.y - A.y) / 8, kind: 'streak', color: '#e8f4ff', max: 6 }); }
+    if (t === 10) { bolt(A.x, A.y, D.x, D.y, '#fff070', 8); spray(D, 12, FXC.storm, { speed: 3 }); flash('#fff8c0', .35); } } },
+  tempest: { len: 28, run: (t, A, D) => {
+    if (t % 5 === 0 && t < 22) { const x = D.x + rr(-30, 30); bolt(x, -4, D.x + rr(-10, 10), D.y + rr(-6, 10), '#fff070', 7); flash('#ffffe0', .4); spray({ x: D.x + rr(-8, 8), y: D.y + 6 }, 6, FXC.storm, { speed: 2.4 }); }
+    if (t === 20) { spray(D, 20, FXC.storm, { speed: 3.4 }); B.shake = 10; } } },
+  pebble: { len: 26, run: (t, A, D) => { for (let j = 0; j < 4; j++) fly(t, A, { x: D.x + j * 4 - 6, y: D.y }, j * 3, 11, 22, P => part({ ...P, kind: 'rock', size: 3, max: 2, color: '#a08868' }), () => spray(D, 5, FXC.stone, { ay: .2 })); } },
+  crush: { len: 22, run: (t, A, D) => fly(t, { x: D.x, y: -30 }, D, 0, 12, 0, P => part({ ...P, kind: 'rock', size: 10, max: 2, color: '#8c7458' }),
+    () => { spray(D, 14, FXC.stone, { speed: 3, ay: .25, kind: 'rock', size: 3 }); spray({ x: D.x, y: D.y + 20 }, 10, ['#c8bca8', '#a89c88'], { speed: 1, size: 4, max: 20 }); B.shake = 10; }) },
+  quake: { len: 26, run: (t, A, D) => {
+    if (t === 0) B.shake = 26;
+    if (t > 2 && t < 20) part({ x: D.x + rr(-34, 34), y: D.y + 34, vx: rr(-.6, .6), vy: -rr(2.5, 4.5), ay: .3, kind: 'rock', size: rr(2, 5) | 0, max: 22, color: pick(FXC.stone) });
+    if (t % 3 === 0 && t < 20) spray({ x: D.x + rr(-30, 30), y: D.y + 34 }, 3, ['#c8bca8', '#a89c88'], { speed: .8, size: 4, max: 20 });
+    if (t === 18) { spray(D, 12, FXC.stone, { speed: 3, kind: 'rock', size: 3, ay: .2 }); flash('#806850', .3); } } },
+  glower: { len: 22, run: (t, A, D) => {
+    if (t === 0) { part({ x: A.x - 5, y: A.y - 10, size: 3, max: 10, color: '#ff4040', glow: '#a01818' }); part({ x: A.x + 5, y: A.y - 10, size: 3, max: 10, color: '#ff4040', glow: '#a01818' }); }
+    if (t === 6) ring(A, '#c03030', 3, 10, 8);
+    if (t === 12) for (let i = 0; i < 3; i++) part({ x: D.x - 14 + i * 14, y: D.y - 16, vy: .8, kind: 'arrow', dir: 1, color: '#e05050', max: 14 }); } },
+  brace: { len: 20, run: (t, A, D) => {
+    if (t === 0) ring(A, '#80c0ff', .25, 18, 26);
+    if (t === 4) ring(A, '#d0e8ff', .25, 14, 24);
+    if (t === 6) for (let i = 0; i < 3; i++) part({ x: A.x - 16 + i * 16, y: A.y + 10, vy: -.8, kind: 'arrow', dir: -1, color: '#6098e0', max: 14 }); } },
+  hone: { len: 20, run: (t, A, D) => {
+    if (t < 10) spray({ x: A.x + rr(-20, 20), y: A.y + rr(-20, 16) }, 2, ['#ffc040', '#fff0a0', '#ff8020'], { speed: 1, kind: 'star4', max: 12 });
+    if (t === 6) for (let i = 0; i < 3; i++) part({ x: A.x - 16 + i * 16, y: A.y + 10, vy: -.8, kind: 'arrow', dir: -1, color: '#f07030', max: 14 }); } },
+  mend: { len: 22, run: (t, A, D) => { if (t % 2 === 0 && t < 16) part({ x: A.x + rr(-20, 20), y: A.y + rr(-4, 18), vy: -1, kind: 'plus', color: pick(['#78e060', '#b0f890']), max: 16 }); if (t === 2) ring(A, '#a8f090', 1.4, 14, 10); } },
+};
+MOVE_FX.flail = MOVE_FX.bump;
+const tierOf = m => !m.power ? 0 : m.power >= 95 ? 2 : m.power >= 65 ? 1 : 0;
+// before the move: the attacker gathers power, more for stronger moves
+function charge(t, A, n) {
+  for (let i = 0; i < 2 + tierOf(B.move); i++) { const a = rr(0, 6.3), r = rr(18, 30); part({ x: A.x + Math.cos(a) * r, y: A.y + Math.sin(a) * r, vx: -Math.cos(a) * r / 8, vy: -Math.sin(a) * r / 8, size: 2, max: 8, color: pick(B.fxc) }); }
+  if (t === n - 4) ring(A, pick(B.fxc), -2.2, 9, 22);
+}
+// while the target flashes: what the move leaves behind
+function aftermath(t, D, type) {
+  if (t === 0) { B.shake = Math.max(B.shake, [3, 6, 10][tierOf(B.move)]); ring(D, '#ffffff', 2.6, 8, 4); spray(D, 8 + 6 * tierOf(B.move), B.fxc, { speed: 3 }); }
+  if (t % 2) return;
+  const x = D.x + rr(-18, 18), y = D.y + rr(-10, 16);
+  if (type === 'fire') part({ x, y, vy: -rr(.6, 1.4), vx: rr(-.3, .3), size: 2, max: 16, color: pick(FXC.fire), glow: '#e04820' });
+  else if (type === 'water') part({ x, y: y - 10, vx: rr(-1, 1), vy: -rr(1, 2.2), ay: .25, size: 2, max: 16, color: pick(FXC.water) });
+  else if (type === 'leaf') part({ x, y: y - 20, vx: Math.sin(t) * .6, vy: .5, kind: 'leaf', max: 18, color: pick(FXC.leaf) });
+  else if (type === 'storm') { if (t % 4 === 0) bolt(x, y, x + rr(-10, 10), y + rr(-10, 10), '#fff070', 4); }
+  else if (type === 'stone') part({ x, y: D.y + 22, vx: rr(-.6, .6), vy: -rr(.1, .4), size: 4, max: 20, color: pick(['#c8bca8', '#a89c88', '#d8ccb8']) });
+  else part({ x, y, kind: 'star4', color: '#fff8d0', max: 10 });
+}
+// moves are updated once per game step and drawn every frame
+function drawParts() {
+  if (B.pt !== tick) {
+    B.pt = tick;
+    const trails = [];
+    for (const p of B.parts) { if (p.trail) trails.push({ ...p, trail: false, vx: 0, vy: 0, ay: 0, life: 0, max: 5, size: Math.max(1, p.size - 1), glow: null }); p.life++; p.vx *= p.drag; p.vy = p.vy * p.drag + p.ay; p.x += p.vx; p.y += p.vy; }
+    B.parts = B.parts.filter(p => p.life < p.max).concat(trails);
+    B.dim += (B.dimTo - B.dim) * .2;
+    if (B.flash) B.flash.a *= .8;
+    if (B.shake > 0) B.shake--;
+  }
+  for (const p of B.parts) {
+    const a = Math.min(1, (p.max - p.life) / p.max * 2.2), x = Math.round(p.x), y = Math.round(p.y), s = Math.round(p.size * 1.5);
+    ctx.globalAlpha = a; ctx.fillStyle = ctx.strokeStyle = p.color;
+    if (p.kind === 'dot') {
+      if (p.glow) { ctx.globalAlpha = a * .45; ctx.fillStyle = p.glow; ctx.fillRect(x - s, y - s, s * 2 + 1, s * 2 + 1); ctx.globalAlpha = a; ctx.fillStyle = p.color; }
+      ctx.globalAlpha = a * .55; ctx.fillStyle = '#1c1430'; ctx.fillRect(x - (s >> 1) - 1, y - (s >> 1) - 1, s + 2, s + 2); // a dark edge so it reads on grass and sky
+      ctx.globalAlpha = a; ctx.fillStyle = p.color; ctx.fillRect(x - (s >> 1), y - (s >> 1), s, s);
+    } else if (p.kind === 'leaf') {
+      const f = (p.life + (x & 3)) >> 1 & 3;
+      if (f % 2) { ctx.fillRect(x - 2, y, 5, 2); ctx.fillStyle = '#2c6028'; ctx.fillRect(x - 1, y + 1, 3, 1); } else { ctx.fillRect(x, y - 2, 2, 5); ctx.fillStyle = '#2c6028'; ctx.fillRect(x + 1, y - 1, 1, 3); }
+    } else if (p.kind === 'streak') ctx.fillRect(x - 6, y, 12, 1);
+    else if (p.kind === 'ring') { ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(x, y, p.r + p.life * p.grow, 0, Math.PI * 2); ctx.stroke(); }
+    else if (p.kind === 'star' || p.kind === 'star4') {
+      const r = p.kind === 'star' ? 4 + p.life * 1.4 : 2 + (p.life & 2);
+      ctx.fillRect(x - r, y, r * 2 + 1, 1); ctx.fillRect(x, y - r, 1, r * 2 + 1);
+      if (p.kind === 'star') { const d = r * .6 | 0; for (let i = -d; i <= d; i++) { ctx.fillRect(x + i, y + i, 1, 1); ctx.fillRect(x + i, y - i, 1, 1); } }
+    } else if (p.kind === 'rock') {
+      ctx.fillStyle = '#4c3c30'; ctx.fillRect(x - (s >> 1) - 1, y - (s >> 1), s + 2, s); ctx.fillRect(x - (s >> 1), y - (s >> 1) - 1, s, s + 2);
+      ctx.fillStyle = p.color; ctx.fillRect(x - (s >> 1), y - (s >> 1), s, s); ctx.fillStyle = '#d8c8a8'; ctx.fillRect(x - (s >> 1), y - (s >> 1), Math.max(1, s >> 1), 1);
+    } else if (p.kind === 'plus') { ctx.fillRect(x - 3, y - 1, 7, 3); ctx.fillRect(x - 1, y - 3, 3, 7); ctx.fillStyle = '#ffffff'; ctx.fillRect(x - 2, y, 5, 1); ctx.fillRect(x, y - 2, 1, 5); }
+    else if (p.kind === 'arrow') { for (let i = 0; i < 4; i++) ctx.fillRect(x - i, y + p.dir * i, i * 2 + 1, 1); ctx.fillRect(x - 1, y - p.dir * 4, 3, 5 * p.dir || 5); ctx.fillRect(x - 1, Math.min(y - p.dir * 5, y), 3, 5); }
+    else if (p.kind === 'bolt') {
+      let s2 = p.seed; const rnd = () => (s2 = s2 * 16807 % 2147483647) / 2147483647, pts = [[p.x, p.y]];
+      for (let i = 1; i < 7; i++) pts.push([p.x + (p.x2 - p.x) * i / 7 + (rnd() - .5) * 14, p.y + (p.y2 - p.y) * i / 7 + (rnd() - .5) * 8]);
+      pts.push([p.x2, p.y2]);
+      for (const [w, c] of [[4, p.color], [1, '#ffffff']]) { ctx.lineWidth = w; ctx.strokeStyle = c; ctx.globalAlpha = a * (w > 1 ? .55 : 1); ctx.beginPath(); pts.forEach(([u, v], i) => i ? ctx.lineTo(u, v) : ctx.moveTo(u, v)); ctx.stroke(); }
+    } else if (p.kind === 'wave') {
+      const k = p.life / p.max, top = 112 - Math.sin(k * Math.PI) * 86;
+      for (let i = -56; i <= 56; i += 2) { const h = top + Math.sin(i / 7 + p.life * .5) * 4; ctx.globalAlpha = .75; ctx.fillStyle = '#3888d8'; ctx.fillRect(x + i, h, 2, 112 - h); ctx.fillStyle = '#a8e0ff'; ctx.fillRect(x + i, h, 2, 2); }
+    }
+  }
+  ctx.globalAlpha = 1; ctx.lineWidth = 1;
+  if (B.flash?.a > .02) { ctx.globalAlpha = B.flash.a; ctx.fillStyle = B.flash.c; ctx.fillRect(0, 0, 240, 112); ctx.globalAlpha = 1; }
+}
+
 async function attack(att, def, id) {
   const push = att === B.me ? 1 : -1;
   await tell(`${nameOf(att)} used ${MOVES[id].name}!`);
-  const { hit, texts } = applyMove(att, def, id);
+  const { hit, texts } = applyMove(att, def, id), fx = MOVE_FX[id] ?? MOVE_FX.bump, status = !MOVES[id].power;
+  const play = async () => {
+    const A = fxAt(att), D = fxAt(def), move = MOVES[id], n = [6, 10, 14][tierOf(move)];
+    B.move = move; B.fxc = FXC[move.type]; B.dimTo = tierOf(move) === 2 ? .5 : 0;
+    moveSfx(id);
+    for (let t = 0; t < n; t++) { charge(t, A, n); await step(); }
+    for (let t = 0; t < fx.len; t++) { fx.run(t, A, D); await step(); }
+    B.dimTo = 0;
+  };
   if (hit) {
     for (const dx of [4, 8, 12, 6, 0]) { att.dx = dx * push; await wait(2); }
+    await play();
     sfx(effect(id, def.mon) > 1 ? 'super' : 'hit');
-    for (let i = 0; i < 16; i++) { def.white = i % 8 < 4; def.dx = i % 4 < 2 ? 2 : -2; await step(); }
+    for (let i = 0; i < 16; i++) { aftermath(i, fxAt(def), MOVES[id].type); def.white = i % 8 < 4; def.dx = i % 4 < 2 ? 2 : -2; await step(); }
     def.white = false; def.dx = 0;
-  } else if (att.hp !== att.mon.hp) sfx('heal');
+  } else if (status) { await play(); for (let i = 0; i < 10; i++) { if (i % 2 === 0) part({ x: fxAt(att).x + rr(-20, 20), y: fxAt(att).y + rr(-16, 16), kind: 'star4', color: pick(['#ffffff', '#fff0a0']), max: 10 }); await step(); } }
   await drain();
   for (const t of texts) await tell(t);
   if (alive(def.mon)) return;
@@ -1131,7 +1296,7 @@ async function pickMove(mon) {
     drawWindow(ctx, 112, 112, 128, 48);
     drawText(ctx, typeName(move.type), 120, 119, TYPE_COLOR[move.type]);
     drawText(ctx, `PP ${m.pp}/${move.pp}`, 120, 131, m.pp ? undefined : '#c83828');
-    const [text, color] = !move.power ? ['Support move'] : eff > 1 ? ['Strong against foe', '#288038'] : eff < 1 ? ['Weak against foe', '#c83828'] : ['Normal damage'];
+    const [text, color] = !move.power ? [move.info, '#4858a0'] : eff > 1 ? ['Strong against foe', '#288038'] : eff < 1 ? ['Weak against foe', '#c83828'] : ['Normal damage'];
     drawText(ctx, text, 120, 143, color);
   } });
   if (i >= 0) B.me.lastMove = i;
@@ -1205,7 +1370,7 @@ async function battle(foes) {
 
 // Runs a whole battle with its transitions. Returns false if the player lost.
 async function fight(foes, trainer = null) {
-  B = { trainer, showTrainer: !!trainer, me: sideOf(S.party.find(alive)), foe: sideOf(foes[0]), rune: null, weather: pickWeather() };
+  B = { trainer, showTrainer: !!trainer, me: sideOf(S.party.find(alive)), foe: sideOf(foes[0]), rune: null, weather: pickWeather(), parts: [], flash: null, shake: 0, pt: 0, dim: 0, dimTo: 0, fxc: FXC.plain, move: null };
   weather = B.weather;
   bannerEnd = 0;
   for (let i = 0; i < 2; i++) { await fadeTo(.6, 6); await fadeTo(0, 6); }
@@ -1308,7 +1473,7 @@ function drawTitle(t, logo) {
   ctx.fillStyle = 'rgba(16,12,32,.35)';
   for (let k = -5; k <= 5; k++) { const half = Math.round(36 * Math.sqrt(1 - (k / 5.5) ** 2)); ctx.fillRect(118 - half, 103 + k, half * 2, 1); }
   ctx.drawImage(hitFoe && t % 6 < 3 ? silhouette(foeImg, '#ffffff') : foeImg, 70 + jolt(hitFoe) - Math.round(foeLunge * 16), 10 + bob(0) + Math.round(foeLunge * 6));
-  ctx.drawImage(hitMe && t % 6 < 3 ? silhouette(myImg, '#ffffff') : myImg, -8 + jolt(hitMe) + Math.round(myLunge * 22), 70 + bob(2) - Math.round(myLunge * 12));
+  ctx.drawImage(hitMe && t % 6 < 3 ? silhouette(myImg, '#ffffff') : myImg, -8 + jolt(hitMe) + Math.round(myLunge * 22), 64 + bob(2) - Math.round(myLunge * 12));
   if (f >= 300 && f < 330) { // the foe's blast flies at us, with a trail
     const [a, b] = TYPE_GLOW[LINES[theirs].type];
     for (let k = 0; k < 6; k++) {
@@ -1332,17 +1497,25 @@ function drawTitle(t, logo) {
   col.addColorStop(0, 'rgba(20,18,40,0)'); col.addColorStop(.25, 'rgba(20,18,40,.82)'); col.addColorStop(1, 'rgba(14,12,30,.92)');
   ctx.fillStyle = col; ctx.fillRect(150, 0, 90, 160);
   ctx.fillStyle = '#d0a050'; ctx.fillRect(160, 0, 1, 160); ctx.fillStyle = '#6c4c2c'; ctx.fillRect(161, 0, 1, 160);
+  // a dark plate keeps the logo readable over the fight behind it
+  const plate = Math.max(logo.width * 2, textWidth('Runekin of Darksasia')) + 12;
+  ctx.fillStyle = 'rgba(12,8,26,.62)'; ctx.fillRect(2, 2, plate, 36);
+  ctx.fillStyle = '#d0a050'; ctx.fillRect(2, 38, plate, 1); ctx.fillStyle = 'rgba(12,8,26,.35)'; ctx.fillRect(2, 39, plate, 1);
   // the logo, with a shine that sweeps across now and then
   ctx.drawImage(logo, 8, 6, logo.width * 2, logo.height * 2);
   const band = (t % 300) * 1.4 - 30;
   if (band < logo.width * 2 + 20) { ctx.save(); ctx.beginPath(); ctx.rect(8 + band, 6, 6, logo.height * 2); ctx.clip(); ctx.drawImage(silhouette(logo, '#fffbe8'), 8, 6, logo.width * 2, logo.height * 2); ctx.restore(); }
-  drawText(ctx, 'Runekin of Darksasia', 10, 26, '#f4e4c0', '#3a2448');
+  outlined(ctx, 'Runekin of Darksasia', 10, 28, '#fff4d8', '#14081c');
   drawText(ctx, 'Z: choose', 172, 146, '#a89cc0', '#14122a');
 }
+// text with a dark edge all round, for reading over busy pictures
+function outlined(g, str, x, y, fill, edge) {
+  for (const [a, b] of [[-1, -1], [0, -1], [1, -1], [-1, 0], [1, 0], [-1, 1], [0, 1], [1, 1]]) drawText(g, str, x + a, y + b, edge, null);
+  drawText(g, str, x, y, fill, null);
+}
 async function title() {
-  const logo = makeCanvas(textWidth('WILDRUNE') + 2, 10), lg = logo.getContext('2d');
-  drawText(lg, 'WILDRUNE', 1, 1, '#3a1830', '#3a1830');
-  drawText(lg, 'WILDRUNE', 0, 0, '#f8d860', '#c04828');
+  const logo = makeCanvas(textWidth('WILDRUNE') + 4, 12), lg = logo.getContext('2d');
+  outlined(lg, 'WILDRUNE', 2, 2, '#ffe070', '#1c0a18');
   musicScene = 'title';
   const t0 = tick;
   view = () => drawTitle(tick - t0, logo);
@@ -1475,7 +1648,16 @@ if (typeof document !== 'undefined') {
   };
   const onScreen = p => p.x >= 0 && p.x < 240 && p.y >= 0 && p.y < 160;
   // On the window, so the effects canvas lying over the game cannot swallow them
-  addEventListener('click', e => { const p = toScreen(e); if (onScreen(p)) { wakeSound(); clicked = p; } });
+  // A click that only brings the window into focus, or lands while the keys are walking, is not a "walk here"
+  let focusClick = false;
+  addEventListener('mousedown', () => { focusClick = !document.hasFocus(); });
+  addEventListener('click', e => {
+    const p = toScreen(e);
+    if (!onScreen(p)) return;
+    wakeSound();
+    if (focusClick || (!layers.length && heldDir())) return;
+    clicked = p;
+  });
   addEventListener('mousemove', e => { hover = toScreen(e); });
   addEventListener('wheel', e => { // scrolls long lists
     if (!layers.length || !onScreen(toScreen(e))) return;
