@@ -2,7 +2,8 @@
 
 Original GBA-era monster RPG (240x160 canvas, scaled up, pixelated). Plain classic `<script>` files, no modules,
 no build, no dependencies, no external assets. Must work by double-clicking index.html (file://).
-Script order: data.js, rules.js, art.js, sound.js, game.js. Top-level consts are shared between them.
+Script order: data.js, rules.js, art.js, art-sprites.js, art-opening.js, art-people.js, fx.js, sound.js, game.js.
+`node build.js` regenerates art-sprites.js from sprites/ and bundles everything into Wildrune.html: run it after any change. Top-level consts are shared between them.
 Nothing from Pokemon: no names, designs, sprites, music or logos.
 
 Owners: data.js, rules.js, test.js = lead (do not edit; report problems). art.js, gallery.html = art agent.
@@ -14,7 +15,6 @@ index.html, sound.js, game.js, save.test.js = coding agent.
   glyphs 7px tall plus 1px descender, lines 10px apart. Pass shadow = null for none.
 - `textWidth(str)` -> px
 - `drawWindow(ctx, x, y, w, h)`: menu/dialogue frame with a light interior, 4px border
-- `monSprite(line, stage, back = false)` -> cached 64x64 canvas, feet near y = 61. line is a LINES key, stage 0..3
 - `silhouette(canvas, color)` -> cached same-size canvas, solid color where opaque
 - `personSprite(look, dir, frame)` -> cached 16x21 canvas. look = {hair, shirt, pants, hat?} from data.js,
   dir up/down/left/right, frame 0 stand, 1 and 2 steps. Draw at tileX, tileY - 7
@@ -27,6 +27,16 @@ index.html, sound.js, game.js, save.test.js = coding agent.
 - `drawBuilding(ctx, building, px, py)`: 80x64 building from {roof, label}, door in the third column of the bottom row
 - `drawBattleBack(ctx, theme)`: full 240x112 backdrop with a foe platform centred (184, 74) and own platform centred (60, 110)
 - `drawRune(ctx, x, y, open = false)`: the capture rune, about 12x12, centred
+
+## art-sprites.js provides (SpriteCook pixel art from sprites/runekin and sprites/people, 96x96 PNGs packed as data URLs)
+- `monSprite(line, stage, back = false)` -> 96x96 canvas, feet near y = 94. Backs are a 2x close-up cut off at the bottom
+- `personPicture(id)` -> 96x96 full-body front picture of a person (MAPS npc id or 'player'), or null
+- `portrait(id)` -> 64x64 head-and-shoulders for the dialogue box, or null
+- `professorSprite()` -> the Professor's 96x96 picture
+
+## Music (sound.js)
+One 16-bit tune per scene: TRACKS title, opening, professor, evolve, town, route, cave, gym, indoor (every other map), wild, trainer, leader (Brann).
+World and battle pick their own track; game.js sets `musicScene` for the title, opening, Professor and evolution scenes.
 
 ## Battle layout
 Foe sprite at (152, 12); own back sprite at (28, 50); text box y 112..160. Foe info (8, 10, 104x30), own info (130, 72, 104x36).

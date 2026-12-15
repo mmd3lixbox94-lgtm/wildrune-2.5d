@@ -1,5 +1,5 @@
 // All Wildrune artwork, painted in code. Only the names in this destructuring are global.
-const { makeCanvas, drawText, textWidth, drawWindow, monSprite, silhouette, personSprite, PLAYER_LOOK, drawGround, drawObject,
+const { makeCanvas, drawText, textWidth, drawWindow, silhouette, personSprite, PLAYER_LOOK, drawGround, drawObject,
   drawGrassFront, drawBuilding, drawBattleBack, drawRune, drawFeature, drawAmbient, PAINT } = (() => {
 
 const makeCanvas = (w, h) => Object.assign(document.createElement('canvas'), { width: w, height: h });
@@ -7,21 +7,28 @@ const cache = {};
 const cached = (key, make) => cache[key] ||= make();
 
 // ---------- painter: every pixel holds a colour ramp and a tone; shapes are masks painted in order ----------
-let W, H, flip, zoom, left, ink, tone, last; // shapes are placed at (x - left) * zoom, so one drawing serves several sizes
+let padX = 0, padY = 0, W, H, flip, zoom, left, ink, tone, last, sculpt; // shapes are placed at (x - left) * zoom, so one drawing serves several sizes
 
 const rgb = hex => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16));
 const hex = c => '#' + c.map(v => v.toString(16).padStart(2, '0')).join('');
 const mix = (a, b, t) => a.map((v, i) => Math.round(v + (b[i] - v) * t));
-// ramp tones: 0 outer outline, 1 inner line, 2 dark, 3 base, 4 light
+// ramp tones: 0 outer outline, 1 inner line, 2 dark, 3 base, 4 light, and for sculpted monsters 5 highlight
 const ramp = color => cached('ramp' + color, () => {
   const c = rgb(color);
-  return [mix(c, [20, 12, 32], .86), mix(c, [34, 18, 48], .66), c.map((v, i) => Math.round(v * [.72, .62, .74][i])), c, c.map(v => Math.min(255, Math.round(v * 1.22 + 22)))];
+  return [mix(c, [20, 12, 32], .86), mix(c, [34, 18, 48], .66), c.map((v, i) => Math.round(v * [.72, .62, .74][i])), c, c.map(v => Math.min(255, Math.round(v * 1.22 + 22))),
+    mix(c.map(v => Math.min(255, Math.round(v * 1.22 + 22))), [255, 250, 225], .42)];
 });
-const solid = color => cached('solid' + color, () => Array(5).fill(rgb(color)));
+// Runekin ramp: near-black outlines, shadows that turn purple, warm highlights; 6 is the deepest shade
+const rich = color => cached('rich' + color, () => {
+  const c = rgb(color), dark = [13, 8, 24];
+  return [dark, dark, mix(c.map(v => v * .74), [70, 22, 78], .2), c, mix(c, [255, 214, 170], .24), mix(c, [255, 246, 224], .62), mix(c.map(v => v * .5), [52, 20, 62], .4)];
+});
+const solid = color => cached('solid' + color, () => Array(7).fill(rgb(color)));
 
 const SHADOW = Array(5).fill([24, 24, 64, 84]); // see-through ink for shadows under people
-function paint(w, h, art, mirrored = false, scale = 1, offset = 0) {
-  W = w; H = h; flip = mirrored; zoom = scale; left = offset; ink = Array(w * h).fill(null); tone = new Uint8Array(w * h); last = null;
+function paint(w, h, art, mirrored = false, scale = 1, offset = 0, round = false, inX = 0, inY = 0) {
+  padX = inX; padY = inY;
+  sculpt = round; W = w; H = h; flip = mirrored; zoom = scale; left = offset; ink = Array(w * h).fill(null); tone = new Uint8Array(w * h); last = null;
   art();
   const canvas = makeCanvas(w, h), ctx = canvas.getContext('2d'), img = ctx.createImageData(w, h);
   const empty = (x, y) => x < 0 || y < 0 || x >= w || y >= h || !ink[y * w + x] || ink[y * w + x] === SHADOW;
@@ -35,9 +42,29 @@ function paint(w, h, art, mirrored = false, scale = 1, offset = 0) {
   return canvas;
 }
 
-function mask(test, x0 = 0, y0 = 0, x1 = W, y1 = H) {
+// Game Boy Color look: black, white and two colours per sprite, with checkered pixels where a shade falls between them
+function gbc(canvas, colors, dither = 14) {
+  const ctx = canvas.getContext('2d'), img = ctx.getImageData(0, 0, canvas.width, canvas.height), d = img.data, pal = ['#181020', ...colors, '#f8f8f0'].map(rgb);
+  for (let i = 0; i < d.length; i += 4) {
+    if (d[i + 3] < 255) continue;
+    const k = (i / 4 % canvas.width + (i / 4 / canvas.width | 0)) % 2 ? dither : -dither;
+    const off = q => (q[0] - d[i] - k) ** 2 * .3 + (q[1] - d[i + 1] - k) ** 2 * .5 + (q[2] - d[i + 2] - k) ** 2 * .2
+      + (q[0] - q[1] - d[i] + d[i + 1]) ** 2 * .25; // the last part keeps a shaded green green
+    d.set(pal.reduce((a, b) => off(b) < off(a) ? b : a), i);
+  }
+  ctx.putImageData(img, 0, 0);
+  return canvas;
+}
+// a person's two colours: skin, and their most colourful garment or hair made bright enough not to turn black
+const personColors = look => {
+  const vivid = h => { const c = rgb(h); return Math.max(...c) - Math.min(...c); }, c = rgb([look.shirt, look.hat, look.hair].filter(Boolean).sort((a, b) => vivid(b) - vivid(a))[0]);
+  const top = Math.max(...c), low = Math.min(...c), span = top - low || 1;
+  return ['#f8b888', hex(c.map(v => Math.round(40 + (v - low) / span * (Math.max(top, 200) - 40))))];
+};
+
+function mask(test, x0 = -padX, y0 = -padY, x1 = W, y1 = H) {
   const m = new Uint8Array(W * H);
-  for (let y = Math.max(0, Math.floor(y0)); y < Math.min(H, y1); y++) for (let x = Math.max(0, Math.floor(x0)); x < Math.min(W, x1); x++) if (test(x, y)) m[y * W + (flip ? W - 1 - x : x)] = 1;
+  for (let y = Math.max(-padY, Math.floor(y0)); y < Math.min(H - padY, y1); y++) for (let x = Math.max(-padX, Math.floor(x0)); x < Math.min(W - padX, x1); x++) if (test(x, y)) m[(y + padY) * W + (flip ? W - 1 - x - padX : x + padX)] = 1;
   return m;
 }
 const el = (cx, cy, rx, ry = rx) => {
@@ -74,10 +101,41 @@ const burst = (cx, cy, r, len, n, from = 0, to = 360, squash = 1) => {
   return pg(...p.map((v, i) => i % 2 ? cy + v * squash : cx + v));
 };
 
+// Rounded light for monsters: the distance to the edge becomes a dome, lit from the upper left.
+function relief(m) {
+  const d = new Float32Array(W * H), get = (a, x, y) => x < 0 || y < 0 || x >= W || y >= H ? 0 : a[y * W + x];
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (m[y * W + x]) d[y * W + x] = Math.min(get(d, x - 1, y) + 1, get(d, x, y - 1) + 1, get(d, x - 1, y - 1) + 1.4, get(d, x + 1, y - 1) + 1.4);
+  for (let y = H - 1; y >= 0; y--) for (let x = W - 1; x >= 0; x--) if (m[y * W + x]) d[y * W + x] = Math.min(d[y * W + x], get(d, x + 1, y) + 1, get(d, x, y + 1) + 1, get(d, x + 1, y + 1) + 1.4, get(d, x - 1, y + 1) + 1.4);
+  const R = d.reduce((a, b) => Math.max(a, b), 1);
+  let h = d.map(v => Math.sqrt(R * R - (R - v) ** 2));
+  for (let pass = 0; pass < 3; pass++) h = h.map((v, i) => {
+    if (!m[i]) return 0;
+    const x = i % W, y = i / W | 0; let sum = 0;
+    for (let b = -1; b < 2; b++) for (let a = -1; a < 2; a++) sum += get(h, x + a, y + b);
+    return sum / 9;
+  });
+  return i => {
+    const x = i % W, y = i / W | 0, dx = get(h, x + 1, y) - get(h, x - 1, y), dy = get(h, x, y + 1) - get(h, x, y - 1);
+    const light = (dx * .5 + dy * .75 + 1.1) / Math.hypot(dx, dy, 2);
+    const fleck = Math.sin((flip ? W - 1 - x : x) * 12.9898 + y * 78.233) * 43758.5453 % 1;
+    const rough = R < 4 ? light : light + blotch(flip ? W - 1 - x : x, y) * .5, t = rough > 1.24 ? 5 : rough > 1.06 ? 4 : rough > .46 ? 3 : rough > .06 ? 2 : 6;
+    return R < 4 || Math.abs(fleck) < .955 ? t : fleck > 0 ? (t === 6 ? 2 : Math.min(5, t + 1)) : t === 2 || t === 6 ? 6 : t - 1; // a few specks of grit
+  };
+}
+// blotches a few pixels wide, so shades break up like rough skin instead of smooth bands
+const skin = (x, y) => Math.abs(Math.sin(x * 127.1 + y * 311.7) * 43758.5453 % 1);
+const blotch = (x, y) => { const a = Math.floor(x / 3), b = Math.floor(y / 2.5), u = x / 3 - a, v = y / 2.5 - b; return (skin(a, b) * (1 - u) + skin(a + 1, b) * u) * (1 - v) + (skin(a, b + 1) * (1 - u) + skin(a + 1, b + 1) * u) * v - .5; };
+const DARKER = [0, 1, 6, 2, 3, 4, 6];
 function add(color, ...masks) {
-  const m = last = new Uint8Array(W * H), r = ramp(color);
+  const m = last = new Uint8Array(W * H), r = (sculpt ? rich : ramp)(color);
   for (const k of masks) k.forEach((v, i) => { if (v) m[i] = 1; });
+  // each part drops a soft shadow on the parts beneath it
+  if (sculpt) for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const i = y * W + x, s = flip ? -1 : 1, hit = (a, b) => y >= b && x - a >= 0 && x - a < W && m[(y - b) * W + x - a];
+    if (!m[i] && ink[i] && tone[i] > 1 && (hit(s, 2) || hit(0, 2) || hit(2 * s, 1))) tone[i] = DARKER[tone[i]];
+  }
   const on = (x, y) => x >= 0 && y >= 0 && x < W && y < H && m[y * W + x];
+  const lit = sculpt && relief(m);
   const near = new Uint16Array(W * H), far = new Uint16Array(W * H); // distance to the edge towards and away from the light
   for (let y = 1; y < H; y++) for (let x = 1; x < W; x++) if (m[(y - 1) * W + x - 1]) near[y * W + x] = near[(y - 1) * W + x - 1] + 1;
   for (let y = H - 2; y >= 0; y--) for (let x = W - 2; x >= 0; x--) if (m[(y + 1) * W + x + 1]) far[y * W + x] = far[(y + 1) * W + x + 1] + 1;
@@ -86,17 +144,18 @@ function add(color, ...masks) {
     const i = y * W + x;
     ink[i] = r;
     if (!on(x - 1, y) || !on(x + 1, y) || !on(x, y - 1) || !on(x, y + 1)) { tone[i] = 1; continue; }
+    if (lit) { tone[i] = lit(i); continue; }
     const a = near[i], b = far[i], t = a / (a + b || 1);
     tone[i] = a + b < 3 ? 3 : t < .27 ? 4 : t > .68 ? 2 : 3;
   }
 }
 const where = (masks, fn) => masks.forEach(m => m.forEach((v, i) => { if (v) fn(i); }));
-const mark = (color, ...masks) => where(masks, i => { if (last[i] && tone[i] > 1) ink[i] = ramp(color); }); // recolour inside the last shape
+const mark = (color, ...masks) => where(masks, i => { if (last[i] && tone[i] > 1) ink[i] = (sculpt ? rich : ramp)(color); }); // recolour inside the last shape
 // pale patch that stays bright in the shade
-const belly = (color, ...masks) => { mark(color, ...masks); where(masks, i => { if (last[i] && tone[i] === 2) tone[i] = 3; }); };
+const belly = (color, ...masks) => { mark(color, ...masks); where(masks, i => { if (last[i] && (tone[i] === 2 || tone[i] === 6)) tone[i] = tone[i] === 2 ? 3 : 2; }); };
 const glow = () => last.forEach((v, i) => { if (v && tone[i] > 1) tone[i] = 3; }); // light sources carry no shadow
 const flat = (color, ...masks) => where(masks, i => { ink[i] = solid(color); tone[i] = 3; });
-const plot = (x, y, fn) => { x = flip ? W - 1 - x : x; if (x >= 0 && y >= 0 && x < W && y < H) fn(y * W + x); };
+const plot = (x, y, fn) => { x += padX; y += padY; x = flip ? W - 1 - x : x; if (x >= 0 && y >= 0 && x < W && y < H) fn(y * W + x); };
 const px = (color, ...p) => { for (let i = 0; i < p.length; i += 2) plot(p[i], p[i + 1], j => { ink[j] = solid(color); tone[j] = 3; }); };
 const trace = (p, fn) => {
   for (let i = 0; i + 3 < p.length; i += 2) {
@@ -104,373 +163,12 @@ const trace = (p, fn) => {
     for (let k = 0; k <= n; k++) plot(Math.round(x + dx * k / n), Math.round(y + dy * k / n), fn);
   }
 };
-const seam = (...p) => trace(p, i => { if (last[i]) tone[i] = 1; }); // crease inside the last shape
+const seam = (...p) => trace(p, i => { if (last[i]) tone[i] = sculpt ? 6 : 1; }); // crease inside the last shape
 const line = (color, ...p) => trace(p, i => { ink[i] = solid(color); tone[i] = 3; });
 const box = (color, x, y, w, h) => flat(color, mask((a, b) => a >= x && b >= y && a < x + w && b < y + h));
 const stamp = (x, y, rows, colors) => rows.forEach((row, j) => [...row].forEach((c, i) => { if (colors[c]) px(colors[c], x + i, y + j); }));
 const both = art => { art(); flip = !flip; art(); flip = !flip; };
 const layers = (back, ...parts) => (back ? parts.reverse() : parts).forEach(p => p());
-
-// ---------- monster parts ----------
-const FIRE = ['#f04c28', '#f8a028', '#fcf090'];
-const TONGUE = [0, 0, -.3, -.04, -.44, -.28, -.36, -.56, -.24, -.4, -.12, -.7, .1, -1, .12, -.62, .28, -.78, .44, -.4, .3, -.06];
-function flame(x, y, size, deg = 0) {
-  const at = k => {
-    const p = [];
-    for (let i = 0; i < TONGUE.length; i += 2) {
-      const [a, b] = polar(x, y, deg, -TONGUE[i + 1] * size * k + size * (1 - k) * .12);
-      p.push(...polar(a, b, deg + 90, TONGUE[i] * size * k));
-    }
-    return pg(...p);
-  };
-  add(FIRE[0], at(1)); glow(); mark(FIRE[1], at(.72)); mark(FIRE[2], at(.42));
-}
-function mane(cx, cy, r, len, n, from, to) {
-  add(FIRE[0], burst(cx, cy, r, len, n, from, to)); glow(); mark(FIRE[1], burst(cx, cy, r, len * .55, n, from, to)); mark(FIRE[2], burst(cx, cy, r - 1, len * .2, n, from, to));
-}
-// feathers, plumes or leaves spread from one point
-function fan(color, x, y, from, to, n, len, r, tip, lenTo = len) {
-  for (let i = 0; i < n; i++) {
-    const t = n > 1 ? i / (n - 1) : 0, a = from + (to - from) * t, l = len + (lenTo - len) * t;
-    const [mx, my] = polar(x, y, a, l * .55), [ex, ey] = polar(x, y, a, l);
-    add(color, cv(x, y, r * .6, mx, my, r, ex, ey, .6));
-    if (tip) mark(tip, el(ex, ey, l * .34));
-  }
-}
-const INK = '#201828', WHITE = '#ffffff';
-const cute = (x, y, iris) => stamp(x, y, ['.KK.', 'KWWK', 'KWKK', 'KKKK', 'KIIK', '.KK.'], { K: INK, W: WHITE, I: iris });
-// angry eye: the brow falls towards the left; mirrored falls towards the right
-const fierce = (x, y, iris, mirrored = false) => {
-  const rows = ['....KK', '..KKWK', 'KKWIWK', '.KWKIK', '..KKK.'];
-  stamp(x, y, mirrored ? rows.map(r => [...r].reverse().join('')) : rows, { K: INK, W: WHITE, I: iris });
-};
-const claws = (y, ...xs) => xs.forEach(x => px('#f8f0e0', x, y - 1, x, y - 2));
-
-const BARK = '#a87448', SEED = '#dca868', LEAF = '#58b848', MOSS = '#389050', TIP = '#b0e058', BLOOM = '#e868a8';
-const ROCK = '#b89c80', CRAG = '#8c7c90', GEM = '#48d0c8', MAW = '#583c54', LICHEN = '#80b050';
-const PLUME = '#6878d8', NIGHT = '#4850a8', BOLT = '#f8d030', DOWN = '#e8ecfc', BEAK = '#f0a030';
-const AQUA = '#48b8d8', GILL = '#f0688c', PALE = '#d8f4ec', DEEP = '#3868b8';
-const SNOW = '#f0f4fc';
-const COAT = '#f07838', SOOT = '#5c3c50', CREAM = '#fce4b0';
-
-// Each stage is a function of `back`. Parts are listed back to front for the front view; the back view is
-// mirrored and painted in reverse, so the tail ends up nearest.
-const MONSTERS = {
-  fire: [
-    b => layers(b,
-      () => { add(COAT, cv(40, 55, 3, 49, 54, 4, 53, 46, 3, 50, 40, 2)); flame(50, 41, 17, 8); },
-      () => {
-        add(COAT, el(35, 51, 10, 9.5));
-        if (!b) belly(CREAM, el(29, 50, 6, 7)); else mark(SOOT, el(33, 46, 2, 1.5), el(38, 49, 2, 1.5), el(33, 53, 2, 1.5));
-      },
-      () => [28, 37].forEach(x => { add(COAT, cv(x, 52, 3, x - 1, 58, 3)); mark(SOOT, el(x - 1, 60, 5, 4)); }),
-      () => {
-        add(COAT, pg(14, 32, 10, 13, 25, 25), pg(28, 25, 41, 12, 40, 33));
-        mark(SOOT, el(10, 13, 6), el(41, 12, 6));
-        if (!b) belly(CREAM, pg(15, 29, 14, 21, 20, 26), pg(33, 26, 38, 20, 37, 29));
-        add(COAT, el(26, 35, 14, 11), pg(13, 34, 8, 42, 17, 44), pg(39, 34, 46, 43, 35, 44));
-        mark(SOOT, pg(22, 23, 25, 30, 27, 23), pg(28, 23, 31, 29, 33, 24));
-        if (b) return;
-        belly(CREAM, el(22, 41, 9, 5), pg(13, 38, 8, 42, 17, 44), pg(40, 38, 46, 43, 35, 44));
-        cute(14, 32, '#d86030'); cute(27, 32, '#d86030');
-        px(INK, 21, 38, 22, 38, 21, 40, 22, 40, 20, 41, 23, 41, 19, 40, 24, 40);
-      }),
-    b => layers(b,
-      () => { add(COAT, cv(46, 44, 4, 55, 42, 4, 57, 33, 3, 54, 26, 2)); flame(54, 28, 23, 6); },
-      () => [29, 50].forEach(x => { add(COAT, cv(x, 46, 4, x + 1, 58, 3)); mark(SOOT, el(x, 60, 6, 6)); }),
-      () => {
-        add(COAT, cv(25, 42, 8, 36, 43, 8, 46, 43, 8.5), pg(30, 37, 36, 30, 37, 37), pg(37, 37, 44, 30, 44, 38));
-        mark(SOOT, el(38, 41, 2.5, 1.6), el(45, 40, 2.5, 1.6), el(42, 46, 2.5, 1.6), el(49, 45, 2, 1.6));
-      },
-      () => [22, 43].forEach(x => { add(COAT, cv(x, 46, 4.5, x - 1, 58, 3.5)); mark(SOOT, el(x, 60, 7, 6)); if (!b) claws(61, x - 4, x - 1, x + 2); }),
-      () => {
-        if (!b) add(CREAM, pg(12, 36, 30, 36, 33, 44, 27, 43, 25, 51, 20, 45, 15, 50, 14, 43, 8, 44));
-        add(COAT, pg(10, 24, 4, 3, 20, 16), pg(23, 16, 37, 2, 35, 25));
-        mark(SOOT, el(4, 3, 8), el(37, 2, 8));
-        if (!b) belly(CREAM, pg(10, 22, 8, 12, 16, 18), pg(27, 18, 33, 11, 32, 22));
-        add(COAT, el(21, 27, 13, 10.5), pg(9, 24, 4, 34, 12, 36), pg(33, 22, 43, 34, 29, 36));
-        if (b) { mark(SOOT, pg(17, 16, 20, 25, 22, 16), pg(23, 16, 27, 24, 28, 17)); return; }
-        belly(CREAM, el(16, 33, 8, 5), pg(9, 29, 4, 34, 12, 37), pg(34, 28, 43, 34, 29, 37));
-        flame(22, 21, 12, 12);
-        fierce(22, 24, '#e04028'); fierce(8, 24, '#e04028', true);
-        px(INK, 14, 30, 15, 30, 16, 30); line(INK, 10, 34, 13, 33, 15, 34, 18, 33, 22, 35); px(WHITE, 19, 34, 19, 35, 12, 34);
-      }),
-    b => layers(b,
-      () => { add(COAT, cv(50, 42, 4, 58, 38, 4, 58, 28, 3, 53, 22, 2)); flame(54, 25, 25, 8); },
-      () => [31, 55].forEach(x => add(SOOT, cv(x, 46, 5, x + 1, 58, 4))),
-      () => {
-        add(COAT, cv(26, 41, 12, 39, 41, 10, 50, 43, 10));
-        mark(SOOT, el(41, 37, 3, 2), el(48, 37, 3, 2), el(44, 43, 3, 2), el(52, 43, 3, 2), el(37, 43, 2.5, 2), el(49, 49, 3, 2));
-        if (b) flame(44, 36, 13, 10);
-      },
-      () => [22, 47].forEach(x => { add(COAT, cv(x, 43, 7, x - 2, 58, 4.5)); mark(SOOT, el(x, 60, 10, 9)); if (!b) claws(62, x - 6, x - 3, x); }),
-      () => {
-        mane(25, 28, 15, 12, 13, 0, 360);
-        add(COAT, pg(13, 20, 9, 2, 22, 13), pg(26, 13, 38, 2, 36, 21));
-        mark(SOOT, el(9, 2, 8), el(38, 2, 8));
-        add(COAT, el(23, 25, 13, 11), pg(11, 24, 6, 35, 14, 36), pg(34, 22, 42, 35, 29, 36));
-        mark(SOOT, pg(18, 14, 21, 22, 23, 14), pg(24, 14, 28, 22, 30, 15));
-        if (b) return;
-        belly(CREAM, el(17, 32, 8, 5.5), pg(11, 28, 6, 35, 14, 37), pg(35, 27, 42, 35, 29, 37));
-        fierce(23, 22, '#f8c020'); fierce(9, 22, '#f8c020', true);
-        add(SOOT, el(16, 29, 2.5, 1.8)); line(INK, 10, 33, 13, 32, 16, 34, 20, 32, 25, 34); px(WHITE, 12, 33, 12, 34, 12, 35, 21, 33, 21, 34, 21, 35);
-      }),
-    b => layers(b,
-      () => {
-        add(COAT, cv(40, 42, 4, 48, 30, 4, 44, 16, 2)); flame(44, 19, 19, 4);
-        add(COAT, cv(46, 46, 5, 56, 38, 4, 55, 26, 2.4)); flame(55, 29, 22, 9);
-        add(COAT, cv(46, 52, 5, 57, 53, 4, 58, 45, 2.4)); flame(58, 48, 16, 10);
-      },
-      () => { add(SOOT, cv(38, 48, 5, 38, 58, 4.5)); add(COAT, cv(19, 42, 6, 10, 47, 5, 8, 53, 4)); mark(SOOT, el(7, 55, 7, 7)); if (!b) claws(57, 5, 8); },
-      () => { add(COAT, cv(27, 38, 13, 37, 43, 11, 46, 47, 10)); mark(SOOT, pg(34, 28, 37, 43, 41, 30), pg(42, 32, 43, 46, 48, 36), pg(49, 36, 48, 48, 54, 42)); },
-      () => [[27, 25], [49, 50]].forEach(([x, f]) => { add(COAT, cv(x, 45, 7.5, f, 58, 5)); mark(SOOT, el(f, 61, 12, 10)); if (!b) claws(62, f - 5, f - 1, f + 3); }),
-      () => {
-        mane(23, 29, 15, 13, 9, 62, 298);
-        add(COAT, pg(9, 21, 0, 15, 14, 14)); add(COAT, pg(27, 14, 42, 13, 31, 23)); mark(SOOT, el(42, 13, 8));
-        add('#f0e0c8', cv(14, 15, 3, 9, 9, 2.6, 10, 2, .8)); add('#f0e0c8', cv(25, 15, 3.6, 33, 9, 3, 33, 2, .8));
-        add(COAT, el(20, 23, 11.5, 10), pg(10, 23, 5, 33, 14, 33), pg(30, 22, 38, 34, 25, 34));
-        mark(SOOT, pg(14, 13, 19, 23, 24, 13));
-        if (b) return;
-        belly(CREAM, el(15, 30, 8, 5), pg(11, 27, 5, 33, 14, 35), pg(31, 26, 38, 34, 25, 36));
-        fierce(20, 20, '#f8e040'); fierce(7, 20, '#f8e040', true);
-        add(SOOT, el(14, 26, 2.6, 1.8)); add('#802838', el(15, 31.5, 5, 2.6)); px(WHITE, 11, 30, 11, 31, 18, 30, 18, 31, 18, 32);
-      }),
-  ],
-
-  water: [
-    b => layers(b,
-      () => { add(GILL, cv(44, 50, 3, 53, 47, 5, 59, 36, 2)); add(AQUA, cv(40, 52, 6, 51, 48, 3, 57, 38, 1)); },
-      () => { add(AQUA, el(40, 53, 10, 7)); mark(DEEP, el(42, 49, 2, 1.5), el(37, 48, 1.6, 1.2), el(46, 53, 1.6, 1.3)); },
-      () => [20, 33, 46].forEach(x => add(AQUA, el(x, 57, 4.5, 3.6))),
-      () => {
-        [[12, 36, 2, 24], [10, 41, 0, 35], [12, 46, 2, 48], [43, 36, 54, 24], [45, 41, 57, 35], [43, 46, 53, 49]].forEach(([x, y, ex, ey]) => add(GILL, cv(x, y, 2, (x + ex) / 2, (y + ey) / 2 - 1, 3, ex + (ex < 28 ? 2 : -2), ey + 1, 1.4)));
-        add(AQUA, el(27.5, 43, 18, 12.5));
-        mark(DEEP, el(22, 34, 2, 1.4), el(30, 33, 2.4, 1.6), el(37, 36, 1.8, 1.4));
-        if (b) return;
-        belly(PALE, el(25, 52, 14, 5));
-        cute(13, 40, '#3060a0'); cute(34, 40, '#3060a0');
-        px('#f8a0b0', 12, 47, 13, 47, 14, 47, 37, 47, 38, 47, 39, 47);
-        line(INK, 20, 46, 22, 48, 25, 47, 28, 48, 31, 46);
-      }),
-    b => layers(b,
-      () => { add(GILL, cv(44, 40, 4, 54, 33, 7, 61, 17, 1)); add(AQUA, cv(40, 42, 7, 52, 35, 4, 60, 20, 1)); },
-      () => { add(AQUA, cv(30, 46, 4, 33, 54, 3.5, 29, 60, 2.5)); add(AQUA, cv(50, 46, 4, 57, 52, 3, 60, 58, 2.5)); },
-      () => {
-        add(GILL, burst(38, 36, 8, 7, 5, -60, 60));
-        add(AQUA, cv(25, 40, 8, 36, 43, 8.5, 46, 42, 8));
-        if (!b) belly(PALE, cv(22, 47, 4, 36, 51, 3, 46, 49, 3));
-        mark(DEEP, el(34, 38, 2.4, 1.8), el(41, 37, 2.4, 1.8), el(47, 40, 2, 1.6));
-      },
-      () => { add(AQUA, cv(44, 46, 5, 46, 54, 3.5, 41, 60, 2.8)); add(AQUA, cv(22, 46, 4.5, 16, 53, 3.5, 9, 57, 2.6)); },
-      () => {
-        [[30, 22, 43, 8], [32, 27, 48, 19], [31, 33, 46, 30], [12, 20, 4, 5], [10, 25, 0, 14]].forEach(([x, y, ex, ey]) => add(GILL, cv(x, y, 2.4, (x + ex) / 2, (y + ey) / 2 - 2, 3.4, ex, ey, .8)));
-        add(AQUA, el(21, 29, 14, 10.5));
-        mark(DEEP, el(17, 21, 2.2, 1.6), el(24, 21, 2.6, 1.8), el(31, 26, 2, 1.8));
-        if (b) return;
-        belly(PALE, el(18, 37, 11, 5));
-        fierce(22, 26, '#e0a020'); fierce(7, 26, '#e0a020', true);
-        line(INK, 8, 33, 11, 35, 18, 34, 26, 35, 29, 32); px(WHITE, 13, 35, 13, 36, 22, 35, 22, 36);
-      }),
-    b => layers(b,
-      () => { add(GILL, cv(52, 46, 5, 59, 40, 5, 61, 27, 1)); add(DEEP, cv(50, 48, 7, 57, 43, 4, 61, 29, 1)); },
-      () => [33, 54].forEach(x => add(DEEP, cv(x, 48, 6, x, 58, 5))),
-      () => {
-        fan(GILL, 40, 34, -35, 80, 6, 29, 5.5);
-        add(AQUA, el(40, 38, 18, 17));
-        mark(DEEP, el(41, 23, 13, 5), el(53, 35, 3, 2.6), el(47, 37, 2.6, 2.2), el(54, 43, 2, 2));
-        if (!b) belly(PALE, el(34, 55, 15, 5));
-      },
-      () => [21, 46].forEach(x => { add(AQUA, cv(x, 48, 7.5, x - 1, 57, 6)); if (!b) claws(62, x - 5, x - 1, x + 3); }),
-      () => {
-        [[33, 28, 45, 13], [36, 33, 51, 23], [36, 40, 50, 36], [11, 26, 5, 11], [8, 31, 1, 20]].forEach(([x, y, ex, ey]) => add(GILL, cv(x, y, 3, (x + ex) / 2, (y + ey) / 2 - 2, 4.4, ex, ey, 1)));
-        add(AQUA, el(22, 35, 17, 12.5));
-        mark(DEEP, pg(14, 21, 17, 29, 20, 20), pg(21, 20, 24, 28, 28, 21), pg(30, 23, 31, 31, 35, 26));
-        if (b) return;
-        belly(PALE, el(19, 44, 14, 7));
-        fierce(24, 31, '#f8c830'); fierce(6, 31, '#f8c830', true);
-        px(INK, 14, 37, 18, 37); line(INK, 6, 41, 9, 42, 18, 41, 28, 42, 34, 38);
-        add(SNOW, cv(10, 42, 2.4, 7, 49, 2, 3, 52, .6)); add(SNOW, cv(28, 42, 2.6, 27, 50, 2.2, 22, 54, .6));
-      }),
-    b => layers(b,
-      () => { fan(GILL, 54, 26, -50, 60, 5, 22, 4, '#fcb0c0'); add(DEEP, cv(44, 56, 7, 58, 50, 6, 60, 38, 4, 54, 26, 2.5)); },
-      () => { add(DEEP, cv(14, 54, 7, 30, 57, 6, 48, 55, 7)); mark(AQUA, el(22, 52, 3, 1.6), el(33, 54, 3, 1.6), el(44, 51, 3, 1.6)); },
-      () => fan(GILL, 38, 40, 35, 120, 5, 25, 4, '#fcb0c0', 20),
-      () => {
-        add(DEEP, cv(30, 20, 8, 36, 32, 9, 32, 44, 11, 22, 54, 8));
-        if (!b) { belly(PALE, cv(22, 22, 6, 29, 33, 5, 24, 45, 7, 17, 54, 5)); [30, 35, 40, 45, 50].forEach(y => seam(18, y + 1, 26, y + 2, 32, y)); }
-        else mark(AQUA, el(35, 26, 2.4), el(37, 34, 2.4), el(33, 42, 2.6), el(26, 50, 2.6));
-      },
-      () => fan(GILL, 20, 42, -125, -60, 4, 19, 4, '#fcb0c0'),
-      () => {
-        [[33, 12, 46, 1], [35, 17, 52, 8], [34, 23, 50, 18], [18, 9, 15, 0], [16, 10, 7, 1]].forEach(([x, y, ex, ey]) => { add(GILL, cv(x, y, 3, (x + ex) / 2, (y + ey) / 2 - 1, 4, ex, ey, 1)); mark('#fcb0c0', el(ex, ey, 7)); });
-        add(DEEP, el(23, 17, 14, 10), el(13, 21, 10, 7));
-        mark(AQUA, el(20, 9, 3, 1.6), el(27, 10, 3, 1.8), el(33, 15, 2, 2));
-        if (b) return;
-        belly(PALE, el(12, 27, 12, 4));
-        fierce(20, 13, '#f8e040'); fierce(6, 13, '#f8e040', true);
-        px(INK, 7, 20, 11, 20); line(INK, 3, 23, 8, 24, 16, 23, 26, 25, 30, 22); px(WHITE, 6, 24, 6, 25, 6, 26, 12, 24, 12, 25, 18, 24, 18, 25, 18, 26, 24, 25, 24, 26);
-      }),
-  ],
-
-  leaf: [
-    b => {
-      add(BARK, cv(26, 56, 2.5, 24, 60, 2.5)); add(BARK, cv(38, 56, 2.5, 40, 60, 2.5));
-      add(SEED, pg(32, 24, 40, 32, 45, 42, 45, 50, 40, 57, 32, 60, 24, 57, 19, 50, 19, 42, 24, 32));
-      add(LEAF, burst(32, 37, 13, 5, 8, -100, 100));
-      add(LEAF, cv(30, 26, 2, 22, 20, 5, 11, 20, .8)); seam(27, 23, 16, 20); add(LEAF, cv(34, 26, 2, 42, 18, 5, 53, 17, .8)); seam(37, 22, 48, 18);
-      add(BLOOM, el(32, 18, 5, 7)); seam(32, 12, 30, 18, 32, 24); add(LEAF, cv(28, 24, 2, 36, 24, 2));
-      if (b) return;
-      cute(23, 43, '#489040'); cute(37, 43, '#489040'); px('#f08878', 21, 50, 22, 50, 41, 50, 42, 50); line(INK, 30, 49, 31, 50, 32, 50, 33, 49);
-    },
-    b => {
-      fan(LEAF, 32, 24, -75, 75, 5, 23, 4, TIP); add(BLOOM, el(32, 13, 6, 9)); seam(32, 5, 29, 14, 32, 21); seam(34, 8, 35, 16);
-      add(BARK, cv(25, 54, 4, 21, 60, 3)); add(BARK, cv(39, 54, 4, 43, 60, 3));
-      both(() => { add(BARK, pg(17, 34, 5, 28, 17, 43)); add(BARK, pg(15, 44, 4, 46, 18, 52)); });
-      add('#78b850', el(32, 42, 17, 15), pg(22, 30, 32, 18, 42, 30)); seam(24, 29, 20, 38, 21, 46); seam(40, 29, 44, 38, 43, 46);
-      if (b) { seam(32, 22, 32, 54); add(BARK, pg(28, 36, 32, 27, 36, 36)); add(BARK, pg(27, 49, 32, 39, 37, 49)); }
-      else belly('#e0e8a0', el(32, 51, 12, 7));
-      both(() => add(LEAF, cv(16, 40, 2, 8, 48, 4, 5, 57, .7)));
-      if (b) return;
-      fierce(34, 36, '#e040a0'); fierce(22, 36, '#e040a0', true); line(INK, 24, 46, 27, 49, 32, 48, 37, 49, 40, 45); px(WHITE, 27, 47, 28, 47, 28, 48, 36, 47, 35, 47, 35, 48);
-    },
-    b => {
-      add(BARK, cv(26, 50, 6, 24, 59, 5)); add(BARK, cv(40, 50, 6, 42, 59, 5));
-      add(BARK, el(32, 39, 16, 16)); if (!b) mark(SEED, el(32, 44, 10, 10));
-      both(() => { add(BARK, cv(14, 28, 7, 7, 40, 6, 9, 54, 8)); seam(8, 36, 9, 46); seam(12, 40, 12, 50); add(BLOOM, pg(1, 44, 1, 36, 6, 41)); if (!b) claws(62, 5, 9, 13); });
-      both(() => fan(LEAF, 17, 26, -110, 20, 5, 17, 4.5, TIP, 15));
-      add(MOSS, burst(32, 25, 11, 6, 11));
-      if (b) { seam(32, 30, 31, 50); add(BLOOM, pg(28, 38, 32, 28, 36, 38)); add(BLOOM, pg(27, 50, 32, 39, 37, 50)); return; }
-      add(MOSS, cv(17, 38, 1.6, 30, 48, 1.8, 47, 40, 1.6)); [22, 30, 38].forEach(x => px(BLOOM, x, 48 - Math.abs(x - 30) / 4 | 0, x, 47 - Math.abs(x - 30) / 4 | 0));
-      add(BARK, el(32, 27, 11.5, 9.5)); mark(MOSS, el(32, 18, 9, 4)); fierce(34, 24, '#f8e040'); fierce(24, 24, '#f8e040', true);
-      line(INK, 26, 32, 29, 31, 35, 31, 38, 32); px(WHITE, 28, 31, 28, 30, 28, 29, 36, 31, 36, 30, 36, 29);
-      add(BLOOM, el(32, 13, 5, 6)); seam(32, 8, 31, 17);
-    },
-    b => {
-      both(() => { add(BARK, cv(26, 48, 6, 18, 55, 5, 8, 60, 2.4)); add(BARK, cv(28, 50, 6, 25, 60, 3)); });
-      both(() => { add(BARK, cv(24, 32, 5, 10, 34, 4, 6, 45, 4)); fan(LEAF, 6, 44, 140, 240, 4, 12, 2.6, TIP); });
-      add(BARK, cv(32, 24, 11, 32, 40, 11, 32, 52, 12)); seam(23, 42, 24, 56); seam(40, 40, 39, 56); seam(28, 52, 29, 60); seam(35, 52, 34, 60);
-      add(MOSS, burst(13, 22, 8, 4, 10)); add(MOSS, burst(51, 22, 8, 4, 10)); add(MOSS, burst(32, 20, 13, 4, 14));
-      add(LEAF, burst(19, 13, 9, 4, 11)); add(LEAF, burst(45, 13, 9, 4, 11)); add(LEAF, burst(32, 11, 8, 4, 11));
-      [[10, 20], [20, 9], [33, 7], [46, 10], [54, 20], [26, 18], [41, 19]].forEach(([x, y]) => { px(BLOOM, x - 1, y, x + 1, y, x, y - 1, x, y + 1); px('#fce870', x, y); });
-      if (b) { add('#503038', el(31, 42, 4, 5.5)); add(MOSS, cv(24, 56, 1, 29, 50, 2, 39, 48, 1.6, 41, 38, 1)); return; }
-      fierce(34, 32, '#f8f060'); fierce(24, 32, '#f8f060', true); add(MOSS, pg(24, 42, 40, 42, 38, 50, 35, 48, 32, 56, 29, 48, 26, 50)); line(INK, 28, 41, 36, 41);
-    },
-  ],
-
-  storm: [
-    b => layers(b,
-      () => add(NIGHT, pg(43, 46, 56, 38, 53, 46, 57, 50, 44, 54)),
-      () => { add(BEAK, el(26, 60, 4, 1.8)); add(BEAK, el(38, 60, 4, 1.8)); },
-      () => {
-        add(BOLT, pg(30, 34, 25, 24, 30, 25, 28, 14, 38, 26, 33, 25, 37, 34));
-        add(PLUME, burst(32, 45, 14, 2.5, 16));
-        if (!b) belly(DOWN, el(29, 51, 10, 8), el(24, 42, 5, 5), el(35, 42, 5, 5));
-      },
-      () => { add(NIGHT, cv(44, 43, 3.5, 47, 50, 3.5, 43, 55, 1)); if (b) add(NIGHT, cv(22, 43, 4, 20, 50, 4, 24, 55, 1)); },
-      () => { if (!b) { cute(21, 39, '#6050b0'); cute(33, 39, '#6050b0'); add(BEAK, pg(24, 44, 33, 44, 28, 51)); } }),
-    b => layers(b,
-      () => { add(NIGHT, cv(44, 46, 4, 54, 50, 3, 62, 47, .6)); add(NIGHT, cv(44, 48, 4, 52, 56, 3, 60, 59, .6)); },
-      () => { add(NIGHT, cv(36, 36, 4, 48, 24, 6, 57, 12, 1)); add(PLUME, cv(36, 38, 4, 50, 31, 5, 60, 22, 1)); mark(BOLT, el(60, 20, 8)); },
-      () => [29, 39].forEach(x => { add(BEAK, cv(x, 52, 1.6, x, 59, 1.4)); add(BEAK, cv(x - 3, 60, 1.2, x + 2, 60, 1.2)); }),
-      () => { add(PLUME, cv(24, 28, 8, 30, 40, 10.5, 42, 47, 6)); if (!b) belly(DOWN, cv(17, 34, 6, 25, 46, 7, 36, 53, 4)); },
-      () => { if (!b) { add(NIGHT, cv(34, 38, 4, 42, 44, 5, 52, 46, .8)); mark(BOLT, el(52, 46, 7)); } else fan(NIGHT, 36, 36, 100, 150, 3, 20, 4, BOLT); },
-      () => {
-        fan(BOLT, 25, 19, 10, 80, 3, 19, 3);
-        add(PLUME, el(22, 23, 11, 10));
-        if (b) return;
-        belly(DOWN, el(16, 29, 8, 6));
-        add(BEAK, pg(13, 23, 13, 30, 2, 30)); fierce(17, 19, '#f8c020'); seam(13, 27, 6, 29);
-      }),
-    b => layers(b,
-      () => fan(NIGHT, 40, 48, 100, 150, 4, 23, 4, BOLT),
-      () => { fan(NIGHT, 38, 34, 15, 75, 5, 36, 5, BOLT, 26); fan(PLUME, 37, 35, 10, 80, 4, 23, 4.5); },
-      () => { if (!b) fan(NIGHT, 20, 34, -50, -15, 3, 24, 4.5, BOLT, 32); else fan(NIGHT, 22, 34, -70, -15, 4, 24, 4.5, BOLT, 32); },
-      () => { add(PLUME, cv(27, 24, 9, 30, 38, 12.5, 37, 48, 8)); if (!b) { belly(DOWN, cv(21, 30, 6, 24, 42, 8, 33, 52, 5)); seam(18, 38, 21, 41, 24, 38, 27, 41, 30, 38); seam(21, 45, 24, 48, 27, 45, 30, 48, 33, 45); } },
-      () => [26, 39].forEach(x => { add(PLUME, cv(x, 48, 5, x, 54, 3.5)); add(BEAK, cv(x, 55, 2, x, 59, 1.6)); add(BEAK, cv(x - 4, 60, 1.4, x + 3, 60, 1.4)); if (!b) claws(62, x - 5, x - 1, x + 3); }),
-      () => {
-        fan(BOLT, 26, 18, -12, 80, 5, 18, 3.2, null, 20);
-        add(PLUME, el(24, 19, 11, 9.5));
-        if (b) return;
-        belly(DOWN, el(18, 26, 9, 5)); add(BEAK, pg(15, 17, 16, 26, 10, 25, 6, 30, 4, 23, 8, 18)); seam(15, 23, 8, 24); fierce(18, 15, '#f84830');
-      }),
-    b => {
-      fan(NIGHT, 32, 42, 140, 220, 5, 21, 4, BOLT);
-      both(() => {
-        const feathers = (color, n, scale, r, tip) => {
-          for (let i = 0; i < n; i++) {
-            const t = i / (n - 1), x = 26 - 13 * t, y = 38 - 21 * t, a = -142 + 124 * t, reach = Math.min(25, (x - 1) / Math.sin(-a * Math.PI / 180), a > -75 ? (y - 1) / Math.cos(a * Math.PI / 180) : 25);
-            fan(color, x, y, a, 0, 1, reach * scale * (i % 2 ? .9 : 1), r, tip);
-          }
-        };
-        feathers(NIGHT, 8, 1, 4.4, BOLT); feathers(PLUME, 6, .58, 3.6);
-        add(PLUME, cv(27, 37, 5, 19, 27, 3.4, 14, 17, 1.6));
-      });
-      add(PLUME, el(32, 41, 11, 14));
-      if (!b) { belly(DOWN, el(32, 45, 8, 11)); [38, 43, 48].forEach(y => seam(25, y, 28, y + 2, 31, y, 34, y + 2, 38, y)); }
-      else mark(BOLT, pg(33, 32, 27, 43, 32, 43, 29, 54, 38, 40, 33, 40, 37, 32));
-      both(() => { add(BEAK, cv(26, 53, 2.4, 25, 58, 2)); add(BEAK, cv(21, 60, 1.6, 28, 60, 1.6)); if (!b) claws(62, 20, 24, 28); });
-      add('#8890b0', burst(32, 29, 12, 4, 13, 0, 360, .62));
-      add(BOLT, pg(25, 14, 18, 2, 27, 8, 31, 0, 35, 8, 45, 1, 39, 14)); add(PLUME, el(32, 18, 9.5, 9));
-      if (b) { mark(NIGHT, pg(28, 8, 36, 8, 32, 27)); return; }
-      belly(DOWN, el(31, 25, 7, 4)); fierce(34, 14, '#f84830'); fierce(24, 14, '#f84830', true); add(BEAK, pg(28, 18, 35, 18, 34, 25, 31, 30, 28, 25)); seam(29, 23, 34, 23);
-    },
-  ],
-
-  stone: [
-    b => {
-      add(CRAG, el(24, 59, 5, 3)); add(CRAG, el(41, 59, 5, 3));
-      add(GEM, pg(38, 36, 43, 24, 48, 38)); add(GEM, pg(31, 36, 33, 22, 41, 35));
-      add(ROCK, pg(26, 31, 38, 30, 47, 37, 51, 47, 47, 56, 39, 60, 24, 60, 16, 55, 13, 45, 17, 36)); seam(38, 30, 41, 36, 38, 39); seam(47, 54, 43, 51);
-      if (b) { seam(24, 40, 29, 45, 26, 50); mark(LICHEN, el(28, 32, 11, 5)); return; }
-      mark(LICHEN, el(24, 32, 10, 4)); cute(19, 42, '#308888'); cute(34, 42, '#308888'); line(INK, 26, 50, 28, 51, 30, 50); px('#f09880', 17, 49, 18, 49, 38, 49, 39, 49);
-    },
-    b => {
-      add(CRAG, pg(20, 48, 30, 48, 30, 61, 16, 61)); add(CRAG, pg(35, 48, 45, 48, 49, 61, 35, 61));
-      fan(GEM, 33, 22, -30, 50, 3, 18, 4);
-      add(ROCK, cv(20, 28, 5, b ? 10 : 13, 36, 4.5)); add(ROCK, cv(45, 28, 5, 54, b ? 32 : 37, 4.5));
-      if (b) add(CRAG, pg(44, 32, 54, 22, 62, 27, 62, 37, 54, 42, 46, 40));
-      add(ROCK, pg(23, 17, 41, 17, 48, 27, 48, 42, 42, 52, 24, 52, 17, 42, 17, 27)); seam(42, 19, 39, 26, 44, 31); seam(24, 51, 27, 46, 24, 42);
-      if (b) { mark(LICHEN, el(30, 19, 10, 4)); seam(28, 28, 33, 34, 30, 42); add(CRAG, pg(2, 34, 12, 28, 19, 33, 20, 43, 12, 49, 3, 45)); return; }
-      mark(LICHEN, el(28, 18, 9, 3.4)); fierce(31, 25, '#20a8a0'); fierce(19, 25, '#20a8a0', true); add(MAW, pg(23, 35, 37, 34, 36, 40, 24, 40)); px(WHITE, 25, 36, 26, 36, 29, 36, 30, 36, 33, 36, 34, 36, 27, 38, 28, 38, 31, 38, 32, 38);
-      add(CRAG, pg(2, 36, 8, 28, 17, 29, 21, 37, 18, 46, 7, 47)); seam(6, 36, 18, 36); seam(10, 30, 10, 36); seam(14, 30, 14, 36);
-      add(CRAG, pg(43, 38, 49, 31, 59, 32, 62, 41, 58, 50, 46, 49)); seam(46, 40, 59, 40); seam(50, 34, 50, 40); seam(55, 34, 55, 40);
-    },
-    b => {
-      fan(GEM, 40, 34, -25, 85, 5, 32, 6, null, 22); fan('#88ece0', 38, 32, -10, 50, 3, 21, 4.5);
-      add(CRAG, pg(46, 42, 58, 40, 62, 61, 46, 61));
-      add(ROCK, pg(20, 22, 38, 18, 54, 28, 59, 42, 54, 54, 30, 56, 14, 48)); seam(40, 20, 44, 32, 40, 40, 46, 52); seam(58, 40, 50, 38);
-      add(CRAG, pg(26, 46, 40, 44, 43, 61, 25, 61)); seam(30, 60, 31, 54); seam(37, 60, 36, 54);
-      if (b) { fan(GEM, 36, 46, -60, 50, 4, 20, 4.5); return; }
-      add(CRAG, pg(4, 44, 16, 40, 20, 50, 18, 61, 2, 61)); seam(7, 60, 8, 55); seam(13, 60, 13, 55);
-      add(MAW, pg(3, 30, 36, 30, 34, 46, 8, 46));
-      add(ROCK, pg(5, 40, 36, 38, 38, 44, 32, 51, 10, 51, 3, 46));
-      add(ROCK, pg(8, 17, 26, 13, 37, 21, 39, 33, 28, 35, 3, 35, 2, 27)); seam(26, 14, 24, 20); [5, 12, 19, 26].forEach(x => flat(WHITE, pg(x, 34, x + 6, 34, x + 3, 41)));
-      fierce(19, 23, '#20c8b8'); fierce(5, 23, '#20c8b8', true);
-    },
-    b => {
-      const ridge = () => {
-        add(CRAG, pg(3, 34, 9, 15, 13, 18, 20, 4, 25, 11, 32, 0, 39, 12, 45, 5, 51, 19, 55, 14, 61, 34, ...(b ? [46, 46, 38, 40, 32, 49, 25, 41, 17, 46] : [])));
-        belly(SNOW, mask((x, y) => y < 9 + [0, 2, 4, 3, 1][x % 5])); seam(32, 12, 29, 20); seam(20, 14, 17, 22); seam(46, 15, 49, 24);
-      };
-      const arms = () => both(() => {
-        fan(GEM, 10, 26, -40, 25, 3, 13, 3.6);
-        add(CRAG, pg(1, 26, 9, 19, 18, 23, 20, 34, 12, 39, 2, 36)); mark(LICHEN, el(9, 21, 10, 4)); add(ROCK, pg(3, 36, 13, 36, 16, 47, 2, 47));
-        add(CRAG, pg(0, 47, 8, 43, 18, 46, 20, 57, 14, 62, 2, 61)); seam(7, 61, 7, 54); seam(13, 61, 13, 54);
-      });
-      if (!b) ridge();
-      add(CRAG, pg(19, 48, 31, 48, 30, 62, 15, 62)); add(CRAG, pg(33, 48, 45, 48, 49, 62, 34, 62));
-      if (b) arms();
-      add(ROCK, pg(14, 30, 50, 30, 49, 50, 42, 56, 22, 56, 15, 50)); seam(18, 40, 22, 46, 19, 52); seam(47, 38, 42, 44, 45, 50);
-      if (b) { ridge(); fan(GEM, 32, 38, -55, 55, 5, 18, 4); return; }
-      add(GEM, pg(32, 43, 38, 49, 32, 56, 26, 49));
-      add(ROCK, pg(22, 17, 42, 17, 46, 27, 43, 39, 37, 44, 27, 44, 21, 39, 18, 27)); seam(41, 30, 39, 37);
-      fierce(33, 25, '#30f0e0'); fierce(25, 25, '#30f0e0', true); add('#9c8470', pg(18, 18, 32, 23, 46, 18, 46, 24, 32, 28, 18, 24));
-      add(MAW, pg(23, 34, 41, 34, 38, 40, 26, 40)); px(WHITE, 25, 35, 26, 35, 29, 35, 30, 35, 33, 35, 34, 35, 37, 35, 38, 35, 28, 38, 31, 38, 32, 38, 35, 38);
-      arms();
-    },
-  ],
-};
-const monSprite = (line, stage, back = false) => cached(`mon${line}${stage}${back}`, () => paint(64, 64, () => MONSTERS[line][stage](back), back));
 
 const tinted = new WeakMap();
 function silhouette(canvas, color) {
@@ -549,9 +247,9 @@ function personSprite(look, dir, step) {
     const side = dir === 'left' || dir === 'right', d = dir === 'right' ? 'left' : dir;
     const head = look.hat ? [...CAP[d], ...HEAD[d].slice(6)] : HEAD[d];
     const legs = side ? LEGS.left[step] : step === 2 ? mirrorRows(LEGS.front[1]) : LEGS.front[step];
-    const tones = { k: '#2c2030', e: '#2c2030', w: '#ffffff', s: '#fcd8b0', S: '#e8a888', o: '#7c5848', O: '#583c3c' };
-    [['i', 'h', 'H', look.hair], ['u', 't', 'T', look.shirt], ['d', 'p', 'P', look.pants], ['q', 'c', 'C', look.hat || look.hair]].forEach(([lit, base, dark, c]) => { const r = ramp(c).map(hex); tones[lit] = r[4]; tones[base] = c; tones[dark] = r[2]; });
-    return paint(16, 21, () => {
+    const two = personColors(look), tones = { k: '#2c2030', e: '#2c2030', w: '#ffffff', s: '#fcd8b0', S: '#e8a888', o: '#7c5848', O: '#583c3c' };
+    [['i', 'h', 'H', look.hair], ['u', 't', 'T', two[1]], ['d', 'p', 'P', look.pants], ['q', 'c', 'C', look.hat ? two[1] : look.hair]].forEach(([lit, base, dark, c]) => { const r = ramp(c).map(hex); tones[lit] = r[4]; tones[base] = c; tones[dark] = r[2]; });
+    return gbc(paint(16, 21, () => {
       where([el(7.5, 18.4, 6, 1.8)], i => { ink[i] = SHADOW; tone[i] = 3; });
       stamp(0, 0, [...head, ...BODY[d], ...legs], tones);
       if (look.long) stamp(0, 8, LONG[d], tones);
@@ -559,7 +257,7 @@ function personSprite(look, dir, step) {
       if (look.glasses) stamp(0, 11, side ? ['.....wrw', '.....wrw', '.....kr'] : ['.....wwrrww', '......wrrw', '......krrk', '......krrk'], { ...tones, r: '#d04858' }); // the Professor's shirt and tie
       if (look.beard) stamp(0, 9, side ? ['...hhshhh', '....hhhhH'] : ['...hssssssssH', '....hhhhhhHH'], tones);
       if (look.glasses) stamp(0, 7, side ? ['..GeGkkkk', '..kkk'] : ['...kGeGkkGeGk', '....kkk..kkk'], { ...tones, G: '#c8e8f8' });
-    }, dir === 'right');
+    }, dir === 'right'), two, 0);
   });
 }
 
@@ -983,8 +681,8 @@ function drawBattleBack(ctx, theme) {
 // PAINT usage: const art = PAINT.cached('my key', () => PAINT.paint(w, h, () => { add('#f07838', el(20, 20, 9, 7), cv(20, 20, 4, 30, 30, 2)); mark('#fce4b0', el(18, 22, 4)); }));
 // Masks: el(cx, cy, rx, ry) ellipse, pg(x, y, ...) polygon, cv(x, y, r, ...) thick curve, burst spiky star, mask(test). add(color, ...masks) paints their union, shaded and outlined.
 // Then on that shape: mark/belly recolour, seam creases, glow removes shade. flat, box, line, px, stamp(x, y, rows, colors) paint plain pixels; both(fn) repeats fn mirrored; paint's 5th and 6th arguments are scale and x offset.
-const PAINT = { paint, cached, mask, el, pg, cv, polar, burst, fan, flame, add, mark, belly, glow, flat, box, line, px, stamp, seam, both, ramp, hex, mix, rgb };
+const PAINT = { paint, cached, mask, el, pg, cv, polar, burst, add, mark, belly, glow, flat, box, line, px, stamp, seam, both, ramp, hex, mix, rgb, gbc, personColors };
 
-return { makeCanvas, drawText, textWidth, drawWindow, monSprite, silhouette, personSprite, PLAYER_LOOK, drawGround, drawObject,
+return { makeCanvas, drawText, textWidth, drawWindow, silhouette, personSprite, PLAYER_LOOK, drawGround, drawObject,
   drawGrassFront, drawBuilding, drawBattleBack, drawRune, drawFeature, drawAmbient, PAINT };
 })();

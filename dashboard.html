@@ -31,7 +31,8 @@
   <div class="card"><p><b>Opening scene</b>: Ignarok, the Professor, your name, Darksasia. With both agents now</p><p><b>Desert and cowboy town</b>: planned, not started</p><p><b>Cyberpunk city</b>: later</p></div>
 </main>
 <script src="data.js"></script><script src="art.js"></script>
-<script>
+<script src="art-sprites.js"></script>
+<script>addEventListener('load', () => {
 const $ = id => document.getElementById(id);
 const add = (parent, tag, cls = '', text = '') => { const e = parent.appendChild(document.createElement(tag)); e.className = cls; e.textContent = text; return e; };
 const setState = (id, done, text) => { $(id).textContent = text; $(id).classList.add(done ? 'done' : 'busy'); };
@@ -81,5 +82,5 @@ const refresh = () => setTimeout(() => location.reload(), 30000);
 probe.onload = () => { setState('code', false, 'Game code saved, still being tested'); $('game').hidden = false; $('view').hidden = true; const f = add($('game'), 'iframe'); f.title = 'Wildrune'; f.src = 'index.html'; if (drawn < 20) refresh(); };
 probe.onerror = () => { setState('code', false, 'Working, nothing saved yet'); refresh(); };
 document.head.append(probe);
-</script>
+});</script>
 </html>

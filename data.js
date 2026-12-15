@@ -65,6 +65,16 @@ const LINES = {
     names: ['Pebblit', 'Cobbrawl', 'Cragmaw', 'Titanolith'],
     base: [[46, 50, 60, 26], [58, 64, 76, 32], [74, 82, 96, 38], [94, 106, 122, 46]],
     learn: [[1, 'bump'], [1, 'brace'], [5, 'pebble'], [9, 'glower'], [12, 'crush'], [15, 'hone'], [18, 'quake']] },
+  // fungus beetle: slow, tough, drains its foes
+  beetle: { type: 'leaf', ability: 'hide', catch: .6,
+    names: ['Sporelet', 'Mycarab', 'Fungarax', 'Mycelord'],
+    base: [[48, 44, 56, 30], [60, 56, 72, 36], [76, 72, 92, 44], [96, 92, 116, 54]],
+    learn: [[1, 'bump'], [1, 'brace'], [4, 'dart'], [9, 'root'], [12, 'hone'], [15, 'mend'], [18, 'elder']] },
+  // crystal gecko: a quick STONE type that grows into a crystal drake
+  gecko: { type: 'stone', ability: 'wing', catch: .55,
+    names: ['Glintlet', 'Prismeko', 'Shardscale', 'Geodrakon'],
+    base: [[40, 50, 42, 60], [52, 64, 52, 76], [66, 80, 64, 96], [84, 102, 80, 118]],
+    learn: [[1, 'bump'], [1, 'glower'], [5, 'pebble'], [9, 'dash'], [12, 'crush'], [15, 'hone'], [18, 'quake']] },
 };
 
 const NATURES = {
@@ -143,7 +153,7 @@ const MAPS = {
       { id: 'fisher', x: 19, y: 33, dir: 'left', look: person('#383838', '#4878b0', '#586068', '#c8b070'), lines: ['No bites. But I saw frilly pink gills in Echo Cave once.'] },
       { id: 'guard', x: 24, y: 5, dir: 'left', look: person('#484040', '#4860a0', '#384058', '#384878'), lines: ['Route 1 is long. Stock up at the REST HOUSE first.'] }] },
 
-  route: { name: 'Route 1', wild: { tile: 'w', rate: .1, levels: [3, 5], lines: ['storm', 'storm', 'storm', 'leaf', 'leaf', 'fire'] }, rows: [
+  route: { name: 'Route 1', wild: { tile: 'w', rate: .1, levels: [3, 5], lines: ['storm', 'storm', 'storm', 'leaf', 'leaf', 'beetle', 'beetle', 'fire'] }, rows: [
     'TTTTTTTTTTTT#####################TTTTTTTTTTT',
     'TTTTTTTTTTTT##########C##########TTTTTTTTTTT',
     'TT.m....mm.g....#####.pp.#####ggg.....l.g.TT',
@@ -227,7 +237,7 @@ const MAPS = {
       { id: 'ivo', x: 20, y: 30, dir: 'left', look: person('#303840', '#607848', '#504838', '#607848'),
         trainer: { name: 'Ranger Ivo', coins: 200, team: [['leaf', 7], ['storm', 7]], intro: 'Nobody reaches the cave unprepared. Show me!', lose: 'You are prepared.', after: 'Heal up before the cave. The REST HOUSE is free.' } }] },
 
-  cave: { name: 'Echo Cave', dark: true, wild: { tile: '_', rate: .05, levels: [7, 10], lines: ['stone', 'stone', 'stone', 'water', 'water'] }, rows: [
+  cave: { name: 'Echo Cave', dark: true, wild: { tile: '_', rate: .05, levels: [7, 10], lines: ['stone', 'stone', 'stone', 'gecko', 'gecko', 'water', 'water'] }, rows: [
     '############################################',
     '############################################',
     '############################################',

@@ -11,9 +11,10 @@
 <script src="data.js"></script>
 <script src="rules.js"></script>
 <script src="art.js"></script>
+<script src="art-sprites.js"></script>
 <script src="art-opening.js"></script>
 <script src="art-people.js"></script>
-<script>
+<script>addEventListener('load', () => {
 const section = title => { const s = document.createElement('section'); s.innerHTML = `<h2>${title}</h2>`; document.body.append(s); return s; };
 const show = (parent, w, h, scale, caption, art) => {
   const c = makeCanvas(w, h), f = document.createElement('figure');
@@ -29,7 +30,7 @@ for (const [line, { names }] of Object.entries(LINES)) {
   if (only && only !== line) continue;
   const s = section(line);
   for (const back of [false, true]) {
-    names.forEach((name, stage) => show(s, 64, 64, 3, name + (back ? ' back' : ''), ctx => ctx.drawImage(monSprite(line, stage, back), 0, 0)));
+    names.forEach((name, stage) => show(s, 96, 96, 2, name + (back ? ' back' : ''), ctx => ctx.drawImage(monSprite(line, stage, back), 0, 0)));
     s.append(document.createElement('br'));
   }
 }
@@ -38,6 +39,8 @@ if (!only) {
   const people = section('People');
   [['player', PLAYER_LOOK], ...Object.values(MAPS).flatMap(m => m.npcs.map(n => [n.id, n.look]))].forEach(([id, look]) =>
     show(people, 16 * 12, 21, 3, id, ctx => ['down', 'up', 'left', 'right'].forEach((dir, d) => [0, 1, 2].forEach(step => ctx.drawImage(personSprite(look, dir, step), (d * 3 + step) * 16, 0)))));
+  const faces = section('People (SpriteCook)');
+  for (const id of ['player', ...Object.values(MAPS).flatMap(m => m.npcs.map(n => n.id))]) show(faces, 160, 96, 2, id, ctx => { if (personPicture(id)) ctx.drawImage(personPicture(id), 0, 0); if (portrait(id)) ctx.drawImage(portrait(id), 96, 0); });
 
   const battles = section('Battle');
   [['route', 'leaf', 'water'], ['cave', 'storm', 'stone'], ['gym', 'stone', 'fire']].forEach(([theme, foe, own], i) => show(battles, 240, 160, 2, theme, ctx => {
@@ -50,7 +53,7 @@ if (!only) {
   const opening = section('Opening');
   for (let i = 0; i < 12; i++) { const t = Math.round(OPENING.length * (i + .5) / 12); show(opening, 240, 160, 2, 'tick ' + t, ctx => drawOpening(ctx, t)); }
   const professor = professorSprite(), legend = legendSprite();
-  show(opening, 240, 160, 2, 'Professor scene', ctx => { drawIntroBack(ctx); ctx.drawImage(legend, 8, 112 - legend.height); ctx.drawImage(professor, 130, 112 - professor.height); });
+  show(opening, 240, 160, 2, 'Professor scene', ctx => { drawIntroBack(ctx); ctx.drawImage(legend, 8, 112 - legend.height); ctx.drawImage(professor, 120, 112 - professor.height); });
 
   const text = section('Window, font and rune');
   show(text, 240, 80, 3, '', ctx => {
@@ -83,4 +86,4 @@ if (!only) {
   let ticks = 0;
   setInterval(() => { ticks += 10; redraw.forEach(r => r(ticks)); }, 167);
 }
-</script>
+});</script>

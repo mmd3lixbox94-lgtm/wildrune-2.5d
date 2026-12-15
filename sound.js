@@ -114,6 +114,8 @@ const CRIES = {
   water: { wave: 'sine', hz: 520, bend: [.7, 1.3, .8, 1.5, 1], secs: .5, pulses: 1, vib: [13, .18] },              // bubbly warble
   leaf:  { wave: 'triangle', hz: 330, bend: [1, .8, 1.15, .7], secs: .42, pulses: 1, am: 24, noise: [5200, .8] },  // creaky rustle
   storm: { wave: 'square', hz: 1150, bend: [.8, 1.8, 1.2], secs: .09, pulses: 3, vib: [70, .12] },                 // electric chirp
+  beetle: { wave: 'square', hz: 260, bend: [1, .9, 1.1, .85], secs: .3, pulses: 2, am: 38, noise: [3200, .6] },    // clicking buzz
+  gecko: { wave: 'triangle', hz: 900, bend: [1, 1.4, 1.1, 1.6], secs: .14, pulses: 3, vib: [22, .08] },             // crystal chirp
   stone: { wave: 'sawtooth', hz: 120, bend: [1, 1.25, .75], secs: .55, pulses: 1, vib: [9, .05], am: 19, noise: [300, 1.8] }, // gravelly rumble
 };
 
@@ -131,48 +133,139 @@ function cry(line, stage, faint = false) {
   play(notes);
 }
 
-// Music: an endless jazzy hip hop beat, made up as it plays. Swung drums, electric piano, bass and a free-roaming horn.
-const CHORDS = [[38, 60, 64, 65, 69], [43, 59, 64, 65, 69], [36, 59, 62, 64, 67], [45, 60, 62, 64, 67], [41, 57, 60, 64, 67], [40, 59, 62, 67, 71], [38, 60, 64, 65, 72], [43, 59, 63, 65, 68]]; // bass, then piano (MIDI notes)
-const HORN = [62, 64, 65, 67, 69, 71, 72, 74, 76, 77, 79]; // D dorian fits every chord above
-let band = null, beat = 0, nextBeat = 0, hornAt = 5;
 
-function tone(type, midi, t, secs, vol, cut, slideTo = midi) {
-  const hz = m => 440 * 2 ** ((m - 69) / 12), o = audio.createOscillator(), f = audio.createBiquadFilter(), g = audio.createGain();
-  o.type = type; o.frequency.setValueAtTime(hz(midi), t); o.frequency.exponentialRampToValueAtTime(hz(slideTo), t + Math.min(.12, secs));
-  f.frequency.value = cut;
-  g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(vol, t + .012); g.gain.exponentialRampToValueAtTime(.001, t + secs);
-  o.connect(f).connect(g).connect(band); o.start(t); o.stop(t + secs);
-}
-function brush(t, secs, vol, type, cut) {
-  const s = audio.createBufferSource(), f = audio.createBiquadFilter(), g = audio.createGain();
-  s.buffer = hiss; f.type = type; f.frequency.value = cut;
-  g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(.001, t + secs);
-  s.connect(f).connect(g).connect(band); s.start(t, Math.random() * .5); s.stop(t + secs);
+// Music: 16-bit style tunes, one per scene and zone. Pulse-wave lead, triangle bass, chord arpeggios, noise drums.
+// mel: 8 bars of 8 eighth notes. 1-7 = scale degree, + octave up, _ octave down, - hold, . rest.
+// chords: the scale degree each bar's chord is built on. bass: 8 eighths, 1 root, 5 fifth, 8 octave, . rest.
+// drums: k kick, s snare, h hat, t timpani, one letter per eighth, . silence.
+const SCALES = { major: [0, 2, 4, 5, 7, 9, 11], minor: [0, 2, 3, 5, 7, 8, 10], harm: [0, 2, 3, 5, 7, 8, 11] };
+const TRACKS = {
+  // title: bright and heroic
+  title: { bpm: 132, root: 62, scale: 'major', chords: [1, 5, 6, 4, 1, 5, 4, 5], lead: 'pulse25', echo: .15,
+    mel: '1 - 3 5 1+ - - -|7 - 6 5 2 - - -|3+ - 2+ 1+ 6 - 1+ -|2+ - - 1+ 6 - 4 -|5 - 1+ - 3+ - 1+ -|2+ - 7 - 5 - 7 -|1+ - 6 - 4 6 1+ 2+|2+ - - - 5 . 5 7',
+    bass: '1.5.8.5.', arp: true, drums: 'khshkksh' },
+  // the cinematic: slow, dark and huge, timpani and low brass
+  opening: { bpm: 72, root: 50, scale: 'harm', chords: [1, 1, 6, 5, 1, 6, 4, 5], lead: 'sawtooth', echo: .4, leadCut: 1400,
+    mel: '1 - - - - - 5_ -|1 - 2 - 3 - - -|1 - - - 6_ - - -|7_ - 1 - 2 - - -|5 - - - 4 - 3 -|3 - - - 1 - - -|4 - - - 6 - 5 4|7_ - - - 2 - - -',
+    bass: '1-------', pad: true, drums: 't...t.t.' },
+  // the Professor: warm and full of wonder
+  professor: { bpm: 92, root: 65, scale: 'major', chords: [1, 3, 4, 5, 6, 4, 1, 5], lead: 'triangle', echo: .3,
+    mel: '3 - - 2 1 - 5_ -|7_ - 1 - 3 - - -|4 - - 3 2 - 1 -|2 - - - . . 5_ -|1 - - 7_ 6_ - 1 -|4 - - 3 4 - 6 -|5 - 3 - 1 - 3 -|2 - - - - - . .',
+    bass: '1...5...', arp: true, drums: '' },
+  // Fernhollow: a cosy home town
+  town: { bpm: 104, root: 67, scale: 'major', chords: [1, 4, 1, 5, 1, 4, 5, 1], lead: 'pulse25', echo: .1, leadCut: 3000,
+    mel: '5 - 3 - 1 - 3 5|6 - 4 - 6 - 1+ -|5 - 3 - 5 4 3 2|2 - - - 5_ - - -|5 - 3 - 1 - 3 5|6 - 1+ - 2+ 1+ 6 -|5 - 7_ - 2 - 4 -|3 - 1 - 1 - . .',
+    bass: '1.5.1.5.', arp: true, drums: 'khshkhsh' },
+  // Route 1: out on the road, adventurous
+  route: { bpm: 144, root: 57, scale: 'major', chords: [1, 3, 4, 5, 6, 5, 4, 5], lead: 'pulse25', echo: .12,
+    mel: '1 . 1 3 5 - 3 -|7 - 5 - 3 - 5 -|6 - 4 6 1+ - 6 -|5 - - - 2 3 4 5|6 - 1+ - 3+ - 1+ -|7 - 5 - 2+ - 7 -|1+ - 6 - 4 - 6 -|5 - - - 7_ 1 2 -',
+    bass: '1.1.5.8.', arp: true, drums: 'khshkksh' },
+  // Echo Cave: slow, hollow and dripping
+  cave: { bpm: 72, root: 52, scale: 'minor', chords: [1, 6, 4, 5, 1, 6, 4, 5], lead: 'triangle', echo: .5, drips: true,
+    mel: '1 - - - 5 - - -|3 - - - - - 2 -|1 - - - 6_ - - -|7_ - - - - - . .|5 - - 6 5 - 3 -|1 - - - 3 - - -|4 - 3 - 1 - 6_ -|7_ - - - - - - -',
+    bass: '1---5---', pad: true, drums: '' },
+  // the Gym: tense and determined
+  gym: { bpm: 132, root: 60, scale: 'minor', chords: [1, 1, 6, 7, 1, 1, 6, 7], lead: 'pulse25', echo: .15,
+    mel: '1 - 1 - 5 - 3 -|4 - 3 - 2 - 7_ -|1 - 1 - 6 - 5 -|4 - - - 2 - - -|5 - 5 - 1+ - 7 -|6 - 5 - 4 - 3 -|3 - 4 - 5 - 6 -|7 - - - 5 - - -',
+    bass: '1.1.1.5.', arp: true, drums: 'khshkkss' },
+  // the Lab, Rest House, Home and the hut: calm and safe
+  indoor: { bpm: 88, root: 60, scale: 'major', chords: [1, 6, 4, 5, 1, 6, 2, 1], lead: 'triangle', echo: .2,
+    mel: '3 - 5 - 1+ - 5 -|6 - 5 - 3 - 1 -|4 - 6 - 1+ - 6 -|7 - - - 5 - - -|3 - 5 - 1+ - 2+ -|1+ - 6 - 5 - 3 -|4 - 3 - 2 - 4 -|3 - - - 1 - - -',
+    bass: '1...5...', arp: true, drums: '' },
+  // a wild Runekin: fast and urgent
+  wild: { bpm: 168, root: 57, scale: 'minor', chords: [1, 6, 7, 1, 4, 6, 7, 7], lead: 'pulse25', echo: .08,
+    mel: '1 2 3 1 5 - 3 -|6_ 1 3 6_ 1 - 3 -|7_ 2 4 2 5 - 4 -|3 - 2 - 1 - 5_ -|4 5 6 4 1+ - 6 -|6 5 3 1 3 - 1 -|2 - 4 - 7 - 5 -|2+ - 1+ - 7 - 5 -',
+    bass: '18181818', arp: true, drums: 'khshkksh' },
+  // a trainer battle: faster and more heroic
+  trainer: { bpm: 176, root: 62, scale: 'minor', chords: [1, 7, 6, 7, 1, 7, 6, 7], lead: 'pulse25', echo: .08,
+    mel: '5 - 5 6 5 - 3 -|4 - 4 5 4 - 2 -|3 - 3 4 3 - 1 -|2 - 7_ - 2 - 4 -|5 - 1+ - 7 - 5 -|4 - 7 - 6 - 4 -|3 - 6 - 5 - 3 -|2 - 4 - 7 - 2+ -',
+    bass: '11581158', arp: true, drums: 'khshkkss' },
+  // Leader Brann: heavy, the Living Mountain
+  leader: { bpm: 152, root: 52, scale: 'minor', chords: [1, 1, 6, 6, 4, 4, 7, 7], lead: 'sawtooth', echo: .12, leadCut: 2400,
+    mel: '1 - - 1 5 - 4 -|3 - 2 - 1 - 7_ -|1 - - 1 6 - 5 -|3 - - - . . 3 -|4 - - 4 1+ - 7 -|6 - 4 - 1 - 4 -|2+ - 1+ - 7 - 5 -|2 - 4 - 5 - 7 -',
+    bass: '11111158', arp: true, drums: 'kkshkkst' },
+};
+TRACKS.evolve = TRACKS.professor;
+for (const t of Object.values(TRACKS)) t.bars ||= t.mel.split('|').map(b => b.trim().split(/\s+/));
+const ZONE_TRACK = { town: 'town', route: 'route', cave: 'cave', gym: 'gym' }; // other maps are indoors
+
+let musicScene = 'title'; // set by game.js for the scenes that are not the world or a battle
+let band = null, echoSend = null, pulses = {}, playing = '', step8 = 0, nextAt = 0;
+
+function currentTrack() {
+  if (view === drawBattle && B) return !B.trainer ? 'wild' : B.trainer.id === 'brann' ? 'leader' : 'trainer';
+  if (view === drawWorld && S) return ZONE_TRACK[S.map] || 'indoor';
+  return musicScene;
 }
 
-// Plays sixteenth note `n` at time t. upbeat = the title, opening and Professor scenes.
-function groove(n, t, upbeat) {
-  const s = n % 16, chord = CHORDS[(n >> 4) % CHORDS.length], chance = p => Math.random() < p;
-  if ((upbeat ? [0, 3, 8, 10] : [0, 7, 10]).includes(s)) tone('sine', 50, t, .22, .9, 900, 28);
-  if (s === 4 || s === 12) brush(t, .16, .4, 'bandpass', 1900);
-  else if (chance(.06)) brush(t, .05, .12, 'bandpass', 1900);
-  if (s % 2 === 0 || chance(upbeat ? .5 : .2)) brush(t, s === 14 ? .14 : .04, s % 4 ? .1 : .16, 'highpass', 7000);
-  if (s === 0 || s === 6 || s === 10 || (s === 14 && chance(.6))) tone('triangle', chord[0] + (s === 10 ? 7 : s === 14 ? 12 : 0), t, .34, .5, 500);
-  if (s === 0 || s === (upbeat ? 6 : 7) || (upbeat && s === 11)) for (const m of chord.slice(1)) tone('triangle', m, t + Math.random() * .015, s ? .4 : 1.3, .12, 1500);
-  if (n >= 32 && s % 2 === 0 && n % 64 < 40 && chance(upbeat ? .5 : .4)) {
-    hornAt = Math.max(0, Math.min(HORN.length - 1, hornAt + Math.floor(Math.random() * 7) - 3));
-    tone('sawtooth', HORN[hornAt] - 1, t, .18 + Math.random() * .4, .1, 1300, HORN[hornAt]);
+const hz = m => 440 * 2 ** ((m - 69) / 12);
+const degree = (t, d, octave = 0) => { const s = SCALES[t.scale], i = d - 1; return t.root + s[((i % 7) + 7) % 7] + 12 * (Math.floor(i / 7) + octave); };
+function voice(wave, midi, t, secs, vol, { cut = 6000, echo = 0, vib = 0 } = {}) {
+  const o = audio.createOscillator(), f = audio.createBiquadFilter(), g = audio.createGain();
+  if (pulses[wave]) o.setPeriodicWave(pulses[wave]); else o.type = wave;
+  o.frequency.value = hz(midi);
+  if (vib) { const l = audio.createOscillator(), d = audio.createGain(); l.frequency.value = 5.5; d.gain.value = hz(midi) * vib; l.connect(d).connect(o.frequency); l.start(t + .12); l.stop(t + secs); }
+  f.type = 'lowpass'; f.frequency.value = cut;
+  g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(vol, t + .01); g.gain.setValueAtTime(vol, t + secs * .7); g.gain.linearRampToValueAtTime(0, t + secs);
+  o.connect(f).connect(g).connect(band);
+  if (echo) { const e = audio.createGain(); e.gain.value = echo; g.connect(e).connect(echoSend); }
+  o.start(t); o.stop(t + secs + .02);
+}
+function drum(kind, t) {
+  if (kind === 'k' || kind === 't') {
+    const o = audio.createOscillator(), g = audio.createGain(), big = kind === 't';
+    o.type = big ? 'triangle' : 'sine';
+    o.frequency.setValueAtTime(big ? 110 : 150, t); o.frequency.exponentialRampToValueAtTime(big ? 48 : 40, t + (big ? .5 : .12));
+    g.gain.setValueAtTime(big ? .9 : .7, t); g.gain.exponentialRampToValueAtTime(.001, t + (big ? 1.1 : .16));
+    o.connect(g).connect(band); o.start(t); o.stop(t + 1.2);
   }
+  if (kind === 's' || kind === 'h' || kind === 't') {
+    const s = audio.createBufferSource(), f = audio.createBiquadFilter(), g = audio.createGain(), len = { s: .14, h: .035, t: .6 }[kind];
+    s.buffer = hiss; f.type = kind === 'h' ? 'highpass' : 'bandpass'; f.frequency.value = { s: 1800, h: 7500, t: 300 }[kind];
+    g.gain.setValueAtTime({ s: .45, h: .12, t: .35 }[kind], t); g.gain.exponentialRampToValueAtTime(.001, t + len);
+    s.connect(f).connect(g).connect(band); s.start(t, Math.random() * .5); s.stop(t + len);
+  }
+}
+
+// Plays eighth note n of track t at time `at`.
+function eighth(t, n, at, len) {
+  const bar = (n >> 3) % t.bars.length, pos = n & 7, chord = t.chords[bar], notes = t.bars[bar];
+  const tok = notes[pos];
+  if (tok && /\d/.test(tok)) {
+    let hold = 1;
+    while (notes[pos + hold] === '-') hold++;
+    voice(t.lead, degree(t, +tok.match(/\d/)[0], tok.includes('+') ? 1 : tok.includes('_') ? -1 : 0) + 12, at, len * hold * .95, .2,
+      { cut: t.leadCut || 5000, echo: t.echo, vib: hold > 2 ? .012 : 0 });
+  }
+  const b = t.bass[pos];
+  if (b && /\d/.test(b)) {
+    let hold = 1;
+    while (t.bass[pos + hold] === '-') hold++;
+    voice('triangle', degree(t, chord + (b === '5' ? 4 : 0), b === '8' ? -1 : -2), at, len * hold * .9, .5, { cut: 900 });
+  }
+  if (t.arp) voice('pulse12', degree(t, chord + [0, 2, 4, 2][pos % 4], 0), at, len * .8, .06, { cut: 3500 });
+  if (t.pad && pos === 0) for (const k of [0, 2, 4]) voice('sawtooth', degree(t, chord + k, 0), at, len * 8, .045, { cut: 900, echo: .3 });
+  const k = t.drums[pos];
+  if (k && k !== '.') drum(k, at);
+  if (t.drips && Math.random() < .07) voice('sine', degree(t, 1 + Math.floor(Math.random() * 7), 2), at + Math.random() * len, .08, .07, { echo: .6 });
 }
 
 function playMusic() {
   if (!audio || document.hidden) return;
-  if (!band) { band = audio.createGain(); band.gain.value = .4; band.connect(master); }
-  if (nextBeat < audio.currentTime) nextBeat = audio.currentTime + .05; // first run, or back from a hidden tab
-  while (nextBeat < audio.currentTime + .25) {
-    const upbeat = view !== drawWorld && view !== drawBattle, step = 15 / (upbeat ? 104 : 86);
-    groove(beat, nextBeat, upbeat);
-    nextBeat += step * (beat++ % 2 ? .84 : 1.16); // swing
+  if (!band) {
+    band = audio.createGain(); band.gain.value = .35; band.connect(master);
+    const delay = audio.createDelay(1), back = audio.createGain();
+    echoSend = audio.createGain(); delay.delayTime.value = .33; back.gain.value = .38;
+    echoSend.connect(delay).connect(back).connect(delay); back.connect(band);
+    const pulse = duty => { const n = 32, re = new Float32Array(n), im = new Float32Array(n); for (let k = 1; k < n; k++) im[k] = 2 * Math.sin(Math.PI * k * duty) / (Math.PI * k); return audio.createPeriodicWave(re, im); };
+    pulses = { pulse25: pulse(.25), pulse12: pulse(.125) };
   }
+  const name = currentTrack();
+  if (name !== playing) { playing = name; step8 = 0; nextAt = audio.currentTime + .08; }
+  if (nextAt < audio.currentTime) nextAt = audio.currentTime + .05; // back from a hidden tab
+  const t = TRACKS[name];
+  if (!t) return;
+  const len = 30 / t.bpm;
+  while (nextAt < audio.currentTime + .25) { eighth(t, step8++, nextAt, len); nextAt += len; }
 }
 setInterval(() => { try { playMusic(); } catch { /* music must never stop the game */ } }, 60);

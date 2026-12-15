@@ -182,12 +182,11 @@ function drawBox(lines, chars = 999) {
   lines.forEach((l, i) => { drawText(ctx, l.slice(0, Math.max(0, chars)), 9, 120 + i * 12); chars -= l.length; });
 }
 
-const blinking = () => tick % 200 < 8;
 function drawSpeaker(who) {
-  const face = who && portrait(who, talking && tick % 12 < 6, blinking());
+  const face = who && portrait(who);
   if (!face) return;
-  drawWindow(ctx, 4, 58, 56, 56);
-  ctx.drawImage(face, 8, 62);
+  drawWindow(ctx, 4, 40, 72, 72);
+  ctx.drawImage(face, 8, 44);
 }
 
 // auto = battle pace: moves on by itself, and one press skips it. who = id of the person speaking, for the portrait.
@@ -280,7 +279,7 @@ function bar(x, y, w, part, color, h = 3) {
 function drawMon(mon) {
   const line = LINES[mon.line], [up, down] = NATURES[mon.nature], ability = ABILITIES[line.ability], x = 96;
   drawWindow(ctx, 88, 0, 152, 160);
-  ctx.drawImage(monSprite(mon.line, mon.stage), 170, 3);
+  ctx.drawImage(monSprite(mon.line, mon.stage), 146, -12);
   drawText(ctx, typeName(line.type), x, 7, TYPE_COLOR[line.type]);
   drawText(ctx, mon.nature + ' nature', x, 17);
   drawText(ctx, `HP ${mon.hp}/${stat(mon, 'hp')}`, x, 27);
@@ -678,7 +677,7 @@ async function professor() {
       if (!lines[k]) return;
       const line = LINES[lines[k]];
       drawWindow(ctx, 96, 8, 136, 96);
-      ctx.drawImage(monSprite(lines[k], 0), 132, 10);
+      ctx.drawImage(monSprite(lines[k], 0), 116, -15);
       drawText(ctx, `${typeName(line.type)} type`, 106, 78, TYPE_COLOR[line.type]);
       drawText(ctx, ABILITIES[line.ability].name, 106, 89);
     } });
@@ -782,29 +781,29 @@ function drawSide(side, x, y, back) {
   if (side.hide) return;
   let img = monSprite(side.mon.line, side.mon.stage, back);
   if (side.white) img = silhouette(img, '#f8f8f8');
-  const h = 64 - side.drop;
-  if (h > 0) ctx.drawImage(img, 0, 0, 64, h, x + Math.round(side.dx), y + side.drop, 64, h);
+  const h = img.height - side.drop;
+  if (h > 0) ctx.drawImage(img, 0, 0, img.width, h, x + Math.round(side.dx), y + side.drop, img.width, h);
 }
 function drawInfo(side, x, y, own) {
   if (side.hide) return;
-  const max = stat(side.mon, 'hp'), lv = 'Lv' + side.mon.level, barY = y + (own ? 16 : 19);
-  drawWindow(ctx, x, y, 104, own ? 36 : 30);
+  const max = stat(side.mon, 'hp'), lv = 'Lv' + side.mon.level, barY = y + (own ? 15 : 19);
+  drawWindow(ctx, x, y, 104, own ? 32 : 30);
   drawText(ctx, monName(side.mon), x + 7, y + 5);
   drawText(ctx, lv, x + 97 - textWidth(lv), y + 5);
   drawText(ctx, 'HP', x + 7, barY - 2, '#a06820', null);
   bar(x + 24, barY, 72, side.hp / max, hpColor(side.hp / max));
   if (!own) return;
   const hp = `${Math.ceil(side.hp)}/${max}`;
-  drawText(ctx, hp, x + 97 - textWidth(hp), y + 21);
-  bar(x + 8, y + 31, 88, side.xp, '#3890d8', 1);
+  drawText(ctx, hp, x + 97 - textWidth(hp), y + 18);
+  bar(x + 8, y + 27, 88, side.xp, '#3890d8', 1);
 }
 function drawBattle() {
   drawBattleBack(ctx, S.map);
-  if (B.showTrainer) ctx.drawImage(personSprite(B.trainer.look, 'down', 0), 168, 34, 32, 42);
-  drawSide(B.foe, 152, 12, false);
-  drawSide(B.me, 28, 50, true);
+  if (B.showTrainer) ctx.drawImage(personPicture(B.trainer.id) || personSprite(B.trainer.look, 'down', 0), 136, -10);
+  drawSide(B.foe, 136, -10, false);
+  drawSide(B.me, 12, 24 + B.me.mon.stage * 5, true); // the biggest ones stand closer to the camera
   drawInfo(B.foe, 8, 10, false);
-  drawInfo(B.me, 130, 72, true);
+  drawInfo(B.me, 130, 79, true);
   if (B.rune) drawRune(ctx, Math.round(B.rune.x), Math.round(B.rune.y), B.rune.open);
   drawWindow(ctx, 0, 112, 240, 48);
 }
@@ -846,7 +845,7 @@ async function attack(att, def, id) {
   for (const t of texts) await tell(t);
   if (alive(def.mon)) return;
   cry(def.mon.line, def.mon.stage, true);
-  for (; def.drop < 64; def.drop += 4) await step();
+  for (; def.drop < 96; def.drop += 6) await step();
   await tell(`${nameOf(def)} fainted!`);
   def.hide = true;
 }
@@ -1045,10 +1044,11 @@ async function fight(foes, trainer = null) {
 async function evolution(mon) {
   const before = monName(mon), from = monSprite(mon.line, mon.stage), to = monSprite(mon.line, mon.stage + 1);
   let img = from;
+  musicScene = 'evolve';
   view = () => {
     ctx.fillStyle = '#283050'; ctx.fillRect(0, 0, 240, 160);
     ctx.fillStyle = '#38446c'; ctx.fillRect(0, 34, 240, 56);
-    ctx.drawImage(img, 88, 28);
+    ctx.drawImage(img, 72, 12);
     drawWindow(ctx, 0, 112, 240, 48);
   };
   await fadeTo(0);
@@ -1072,11 +1072,12 @@ async function evolution(mon) {
 async function title() {
   const logo = makeCanvas(textWidth('WILDRUNE') + 1, 9);
   drawText(logo.getContext('2d'), 'WILDRUNE', 0, 0, '#f8d860', '#a03820');
+  musicScene = 'title';
   view = () => {
     drawBattleBack(ctx, 'town');
     ctx.fillStyle = '#203048'; ctx.fillRect(0, 112, 240, 48);
     ctx.drawImage(logo, 120 - logo.width * 2, 8, logo.width * 4, 36);
-    Object.keys(LINES).forEach((l, i) => ctx.drawImage(monSprite(l, 0), i * 44, 48));
+    Object.keys(LINES).forEach((l, i, all) => ctx.drawImage(monSprite(l, 0), Math.round(i * 144 / (all.length - 1)) - 8, 21));
   };
   for (let warned = false; ;) {
     const text = stored(SAVE_KEY);
@@ -1101,6 +1102,7 @@ async function title() {
 async function opening() {
   const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
   let t = 0, shake = 0;
+  musicScene = 'opening';
   view = () => {
     drawOpening(ctx, t);
     if (shake > 0 && !still) ctx.drawImage(ctx.canvas, tick % 4 < 2 ? 2 : -2, tick % 6 < 3 ? 1 : -1);
@@ -1116,11 +1118,11 @@ async function opening() {
   await fadeTo(1, 20);
 
   let legend = false;
+  musicScene = 'professor';
   view = () => {
     drawIntroBack(ctx);
     if (legend) ctx.drawImage(legendSprite(), 130, 16);
-    const p = professorSprite(talking && tick % 12 < 6, blinking());
-    ctx.drawImage(p, legend ? 30 : Math.round(120 - p.width / 2), 112 - p.height);
+    ctx.drawImage(professorSprite(), legend ? -30 : 24, -40, 192, 192); // 2x, waist up: the text box covers his legs
   };
   await fadeTo(0, 20);
   await say('Ah... you saw it too.');

@@ -722,7 +722,7 @@ const legendSprite = () => once('legend', () => {
   for (let y = 0, o = 0; y < GH; y++) for (let x = 0; x < GW; x++, o++) if (!pix[o] && (x && solid(o - 1) || x < GW - 1 && solid(o + 1) || solid(o - GW) || solid(o + GW))) pix[o] = line;
   new Uint32Array(img.data.buffer).set(pix);
   g.putImageData(img, 0, 0);
-  return c;
+  return PAINT.gbc(c, ['#f89038', '#a82848']);
 });
 
 return { OPENING, drawOpening, legendSprite };
