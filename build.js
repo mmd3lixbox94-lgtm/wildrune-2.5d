@@ -33,7 +33,8 @@ const bust = (id, c) => {
 };
 for (const [id, src] of Object.entries(PEOPLE)) { busts[id] = makeCanvas(64, 64); pics['person ' + id] = load(src, c => bust(id, c)); }
 
-const monSprite = (line, stage, back = false) => pics[\`\${line}-\${stage + 1}-\${back ? 'back' : 'front'}\`];
+// back === 'walk': the whole back view the follower uses, without the battle close-up
+const monSprite = (line, stage, back = false) => pics[\`\${line}-\${stage + 1}-\${back === 'walk' ? 'walk' : back ? 'back' : 'front'}\`];
 const personPicture = id => pics['person ' + id] || null;
 const portrait = id => busts[id] || null;
 const professorSprite = () => pics['person prof'];

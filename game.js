@@ -65,7 +65,7 @@ const newGame = () => ({ version: 1, name: '', map: 'town', ...MAPS.town.start, 
 // Loop and input --------------------------------------------------------------------------------
 const KEYS = {
   up: ['arrowup', 'w'], down: ['arrowdown', 's'], left: ['arrowleft', 'a'], right: ['arrowright', 'd'],
-  ok: ['z', ' ', 'enter'], back: ['x', 'escape', 'backspace'], run: ['x', 'shift'], menu: ['enter', 'escape'],
+  ok: ['z', ' ', 'enter', 'j'], back: ['x', 'escape', 'backspace', 'k'], run: ['x', 'shift'], menu: ['enter', 'escape', 'l'], bag: ['b'],
 };
 const USED = new Set([...Object.values(KEYS).flat(), 'm']);
 const DIRS = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] };
@@ -498,7 +498,7 @@ const tiny = {};
 function followerPic(mon, dir) {
   const key = mon.line + mon.stage + dir;
   if (tiny[key]) return tiny[key];
-  const src = monSprite(mon.line, mon.stage, dir === 'up');
+  const src = monSprite(mon.line, mon.stage, dir === 'up' && 'walk');
   if (!src) return null;
   const a = src.getContext('2d').getImageData(0, 0, src.width, src.height).data, sw = src.width, solid = (x, y) => a[(y * sw + x) * 4 + 3] > 100;
   let l = sw, r = -1, t = sw, b = -1;
@@ -528,8 +528,7 @@ function drawFollower() {
   if (!F || !lead || (F.x === P.x && F.y === P.y)) return;
   const pic = followerPic(lead, F.dir);
   if (!pic) return;
-  const moving = F.px !== F.at?.[0] || F.py !== F.at?.[1];
-  F.at = [F.px, F.py];
+  const moving = F.px !== F.x * 16 || F.py !== F.y * 16; // mid-step; asking per drawn frame made the trot flicker
   const idle = tick % 260, hop = moving ? (tick >> 3) % 2 : idle < 12 ? Math.round(Math.sin(idle / 12 * Math.PI) * 3) : 0; // trots while walking, now and then a happy hop
   const x = Math.round(F.px) + 8 - (pic.width >> 1), y = Math.round(F.py) + 15 - pic.height - hop;
   ctx.fillStyle = 'rgba(20,16,40,.3)';
@@ -631,6 +630,7 @@ async function world() {
   for (;;) {
     if (now) { path = []; goal = null; }
     if (take('menu')) { await menu(); continue; }
+    if (take('bag')) { await bagScreen(); continue; }
     if (take('ok')) { await interact(); continue; }
     const spot = takeClick();
     if (spot) {
