@@ -8,6 +8,9 @@
   body { margin: 0; background: #14141c; color: #c8c8d0; font: 14px/1.5 system-ui, sans-serif; text-align: center; }
   canvas { display: block; margin: 0 auto; background: #000; image-rendering: pixelated; cursor: pointer; }
   #help { margin: 0; padding: 8px 12px; }
+  body.deep #screen { background: none; }
+  body.bars::before { content: ''; position: absolute; inset: 0 0 auto; height: var(--screen-h); z-index: -1; background: linear-gradient(#000 8.75%, transparent 0 91.25%, #000 0); } /* the story bars, beside the canvas too */
+  body.deep #help { background: rgba(16,18,28,.72); }
   kbd { color: #fff; font: inherit; font-weight: 600; }
 </style>
 </head>
@@ -2654,6 +2657,7 @@ function render(canvas, info) {
 return {
   levels: ['Off', 'Soft', 'Full'],
   level: 1,
+  hide,
   setLevel(n) { this.level = Math.max(0, Math.min(2, Math.round(n) || 0)); if (!this.level) hide(); },
   // Call once a frame after drawing. Never throws: if anything fails, the plain game canvas shows.
   apply(canvas, info) {
@@ -3018,6 +3022,1874 @@ setInterval(() => { try { playMusic(); } catch { /* music must never stop the ga
 
 </script>
 <script>
+// Mesh toolkit for the 2.5D view. One unit is one map tile, y is up, +z is towards the camera, the ground is y = 0.
+// A vertex is 13 floats: position 3, normal 3, linear colour 3, u, v, material, sway (how far the wind moves it, in tiles).
+const MAT = { PLAIN: 0, ROCK: 1, BRICK: 2, WOOD: 3, ROOF: 4, PLASTER: 5, GLASS: 6, LEAF: 7, GLOW: 8, BARK: 9, PETAL: 10, METAL: 11, WATER: 12, PLANKS: 14, TILES: 15, FLAGS: 16, PANE: 17, SHADE: 18, CLOTH: 19, PAPER: 20, FIRE: 21 }; // 13: painted signs; SHADE only throws a shadow
+const { mesh, seeded, noise3 } = (() => {
+const linear = new Map();
+const rgb = c => {
+  if (Array.isArray(c)) return c;
+  if (!linear.has(c)) linear.set(c, [1, 3, 5].map(i => (parseInt(c.slice(i, i + 2), 16) / 255) ** 2.2));
+  return linear.get(c);
+};
+const seeded = seed => { let s = (seed * 7919 + 104729) % 2147483647 || 1; return () => (s = s * 16807 % 2147483647) / 2147483647; };
+const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const unit = a => { const l = Math.hypot(...a) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
+const lerp = (a, b, t) => a + (b - a) * t;
+const lattice = (x, y, z) => { let h = Math.imul(x, 374761393) + Math.imul(y, 668265263) + Math.imul(z, 2147483647 ^ 91138233) | 0; h = Math.imul(h ^ h >>> 13, 1274126177); return ((h ^ h >>> 16) >>> 0) / 4294967295; };
+function noise3(x, y, z) { // smooth, 0 to 1
+  const a = Math.floor(x), b = Math.floor(y), c = Math.floor(z), e = t => t * t * (3 - 2 * t), u = e(x - a), v = e(y - b), w = e(z - c);
+  const row = (j, k) => lerp(lattice(a, b + j, c + k), lattice(a + 1, b + j, c + k), u);
+  return lerp(lerp(row(0, 0), row(1, 0), v), lerp(row(0, 1), row(1, 1), v), w);
+}
+// rotation order: x, then z, then y
+function turner(x, y, z, { rotX = 0, rotY = 0, rotZ = 0 } = {}) {
+  const [cx, sx, cy, sy, cz, sz] = [Math.cos(rotX), Math.sin(rotX), Math.cos(rotY), Math.sin(rotY), Math.cos(rotZ), Math.sin(rotZ)];
+  const dir = ([a, b, c]) => {
+    [b, c] = [b * cx - c * sx, b * sx + c * cx];
+    [a, b] = [a * cz - b * sz, a * sz + b * cz];
+    return [a * cy + c * sy, b, c * cy - a * sy];
+  };
+  return { dir, at: p => { const q = dir(p); return [q[0] + x, q[1] + y, q[2] + z]; } };
+}
+const balls = {};
+function ball(detail) { // unit icosphere as a list of triangles
+  if (balls[detail]) return balls[detail];
+  if (detail > 0) return balls[detail] = ball(detail - 1).flatMap(([a, b, c]) => {
+    const mid = (p, q) => unit([p[0] + q[0], p[1] + q[1], p[2] + q[2]]), ab = mid(a, b), bc = mid(b, c), ca = mid(c, a);
+    return [[a, ab, ca], [ab, b, bc], [ca, bc, c], [ab, bc, ca]];
+  });
+  const t = (1 + Math.sqrt(5)) / 2, p = [[-1, t, 0], [1, t, 0], [-1, -t, 0], [1, -t, 0], [0, -1, t], [0, 1, t], [0, -1, -t], [0, 1, -t], [t, 0, -1], [t, 0, 1], [-t, 0, -1], [-t, 0, 1]].map(unit);
+  return balls[0] = [[0, 11, 5], [0, 5, 1], [0, 1, 7], [0, 7, 10], [0, 10, 11], [1, 5, 9], [5, 11, 4], [11, 10, 2], [10, 7, 6], [7, 1, 8], [3, 9, 4], [3, 4, 2], [3, 2, 6], [3, 6, 8], [3, 8, 9], [4, 9, 5], [2, 4, 11], [6, 2, 10], [8, 6, 7], [9, 8, 1]].map(f => f.map(i => p[i]));
+}
+
+// Every shape returns the mesh, so calls can be chained. Options everywhere: color ('#rrggbb'), mat (MAT.*), sway, rotX, rotY, rotZ (radians).
+function mesh() {
+  const data = [];
+  const put = (p, n, c, u, v, mat, sway) => data.push(p[0], p[1], p[2], n[0], n[1], n[2], c[0], c[1], c[2], u, v, mat, sway);
+  const m = {
+    data,
+    // Four corners, anticlockwise seen from the front. uv: [u0, v0, u1, v1] or left out for real size. n: normal, or one per corner. sway: number or one per corner.
+    quad(a, b, c, d, { color = '#ffffff', mat = 0, uv, n, sway = 0 } = {}) {
+      const k = rgb(color), f = n ?? unit(cross(sub(b, a), sub(d, a))), N = i => Array.isArray(f[0]) ? f[i] : f, s = i => Array.isArray(sway) ? sway[i] : sway;
+      const [u0, v0, u1, v1] = uv ?? [0, 0, Math.hypot(...sub(b, a)), Math.hypot(...sub(d, a))];
+      const P = [[a, u0, v0], [b, u1, v0], [c, u1, v1], [d, u0, v1]];
+      for (const i of [0, 1, 2, 0, 2, 3]) put(P[i][0], N(i), k, P[i][1], P[i][2], mat, s(i));
+      return m;
+    },
+    tri(a, b, c, { color = '#ffffff', mat = 0, n, uv = [[0, 0], [1, 0], [.5, 1]], sway = 0 } = {}) {
+      const k = rgb(color), f = n ?? unit(cross(sub(b, a), sub(c, a)));
+      [a, b, c].forEach((p, i) => put(p, f, k, uv[i][0], uv[i][1], mat, sway));
+      return m;
+    },
+    // Box standing on (x, y, z): x and z are its middle, y its bottom. w along x, h up, d along z. taper: size of the top compared with the bottom.
+    box(x, y, z, w, h, d, o = {}) {
+      const { taper = 1 } = o, t = turner(x, y, z, o), a = w / 2, b = d / 2, A = a * taper, B = b * taper, q = (...p) => m.quad(...p.map(t.at), o);
+      q([-a, 0, b], [a, 0, b], [A, h, B], [-A, h, B]); q([a, 0, -b], [-a, 0, -b], [-A, h, -B], [A, h, -B]);
+      q([a, 0, b], [a, 0, -b], [A, h, -B], [A, h, B]); q([-a, 0, -b], [-a, 0, b], [-A, h, B], [-A, h, -B]);
+      q([-A, h, B], [A, h, B], [A, h, -B], [-A, h, -B]); q([-a, 0, -b], [a, 0, -b], [a, 0, b], [-a, 0, b]);
+      return m;
+    },
+    // A turned shape around the y axis standing on (x, y, z). profile: [[radius, height], ...] from the bottom up.
+    lathe(x, y, z, profile, o = {}) {
+      const { sides = 12, color = '#ffffff', mat = 0, sway = 0 } = o, k = rgb(color), t = turner(x, y, z, o);
+      for (let i = 0; i + 1 < profile.length; i++) {
+        const [r0, y0] = profile[i], [r1, y1] = profile[i + 1], slope = unit([y1 - y0, r0 - r1, 0]);
+        if (r0 === r1 && y0 === y1) continue;
+        for (let s = 0; s < sides; s++) {
+          const P = [[s, r0, y0], [s + 1, r0, y0], [s + 1, r1, y1], [s, r1, y1]].map(([e, r, h]) => {
+            const a = -e / sides * Math.PI * 2, c = Math.cos(a), g = Math.sin(a);
+            return [t.at([c * r, h, g * r]), t.dir([c * slope[0], slope[1], g * slope[0]]), e / sides * Math.max(.4, r0 + r1) * Math.PI, h];
+          });
+          for (const j of [0, 1, 2, 0, 2, 3]) put(P[j][0], P[j][1], k, P[j][2], P[j][3], mat, sway);
+        }
+      }
+      return m;
+    },
+    // Round post or cone with closed ends: r0 bottom radius, r1 top radius, h height.
+    cyl(x, y, z, r0, r1, h, o = {}) { return m.lathe(x, y, z, [[0, 0], [r0, 0], [r1, h], [0, h]], o); },
+    // A branch or rail between two points.
+    rod(a, b, r0, r1 = r0, o = {}) {
+      const d = sub(b, a), len = Math.hypot(...d), yaw = Math.atan2(d[0], d[2]), tip = Math.acos(d[1] / len);
+      return m.cyl(...a, r0, r1, len, { sides: 6, ...o, rotX: tip, rotY: yaw });
+    },
+    // Ellipsoid with its middle at (x, y, z). rough: how lumpy (0 to .5). cuts: flat faces broken off, for rocks. detail 1 to 4.
+    blob(x, y, z, rx, ry, rz, o = {}) {
+      const { color = '#ffffff', mat = 0, detail = 2, rough = 0, cuts = 0, seed = 1, sway = 0, flat = cuts ? .6 : 0 } = o;
+      const k = rgb(color), t = turner(x, y, z, o), rnd = seeded(seed), planes = Array.from({ length: cuts }, () => ({ n: unit([rnd() * 2 - 1, rnd() * 1.6 - .5, rnd() * 2 - 1]), d: .62 + rnd() * .28 }));
+      const shape = p => {
+        let r = 1 + (rough ? (noise3(p[0] * 2 + seed * 9, p[1] * 2, p[2] * 2) - .5) * 2 * rough + (noise3(p[0] * 5 + seed, p[1] * 5, p[2] * 5) - .5) * rough * .7 : 0);
+        for (const c of planes) { const a = p[0] * c.n[0] + p[1] * c.n[1] + p[2] * c.n[2]; if (a * r > c.d) r = lerp(r, c.d / a, .9); }
+        return [p[0] * r * rx, p[1] * r * ry, p[2] * r * rz];
+      };
+      for (const f of ball(detail)) {
+        const P = f.map(shape), face = unit(cross(sub(P[1], P[0]), sub(P[2], P[0])));
+        P.forEach((p, i) => put(t.at(p), t.dir(unit(unit([f[i][0] / rx, f[i][1] / ry, f[i][2] / rz]).map((v, j) => lerp(v, face[j], flat)))), k, p[0] + p[2], p[1], mat, sway));
+      }
+      return m;
+    },
+    // Flat picture card. (x, y, z) is the middle of its bottom edge; it faces +z before turning. n: a normal to use for lighting.
+    card(x, y, z, w, h, o = {}) {
+      const t = turner(x, y, z, o), { sway = 0, n, uv = [0, 0, 1, 1] } = o;
+      return m.quad(...[[-w / 2, 0, 0], [w / 2, 0, 0], [w / 2, h, 0], [-w / 2, h, 0]].map(t.at), { ...o, uv, n: n ?? t.dir([0, 0, 1]), sway: Array.isArray(sway) ? sway : [sway * .3, sway * .3, sway, sway] });
+    },
+    // Copies another mesh into this one.
+    add(other, x = 0, y = 0, z = 0, scale = 1, rotY = 0) {
+      const t = turner(x, y, z, { rotY }), s = other.data;
+      for (let i = 0; i < s.length; i += 13) {
+        const p = t.at([s[i] * scale, s[i + 1] * scale, s[i + 2] * scale]), n = t.dir([s[i + 3], s[i + 4], s[i + 5]]);
+        data.push(...p, ...n, ...s.slice(i + 6, i + 13));
+      }
+      return m;
+    },
+  };
+  return m;
+}
+return { mesh, seeded, noise3 };
+})();
+
+</script>
+<script>
+// Small village props for the 2.5D view. Each returns a mesh standing on the ground at the origin.
+const PROPS = {
+  // One tile of wooden fence along x from x = -0.5 to 0.5, so neighbours join: two capped posts and two plank rails.
+  fence() {
+    const m = mesh(), rnd = seeded(3);
+    for (const x of [-0.42, 0.42]) {
+      m.box(x, 0, 0, 0.1, 0.8, 0.1, { color: '#7a5636', mat: MAT.WOOD });
+      m.lathe(x, 0.795, 0, [[0, 0], [0.075, 0], [0.06, 0.03], [0, 0.1]], { sides: 8, color: '#6e4a2c', mat: MAT.WOOD });
+    }
+    for (const y of [0.2, 0.5]) m.box(0, y + rnd() * 0.01, 0, 1, 0.09 + rnd() * 0.01, 0.04 + rnd() * 0.012, { color: '#8a6440', mat: MAT.WOOD });
+    return m;
+  },
+
+  // Wooden sign about 1.05 high: a post, a board of three planks in a frame, and three dark writing strips facing +z.
+  sign() {
+    const m = mesh(), rnd = seeded(5), F = { color: '#5a3c24', mat: MAT.WOOD };
+    m.box(0, 0, 0, 0.09, 1.02, 0.09, { color: '#6e4a2c', mat: MAT.WOOD });
+    m.box(0, 1.01, 0, 0.12, 0.04, 0.12, { ...F, taper: 0.8 });
+    for (const x of [-0.3, 0, 0.3]) {
+      const d = 0.045 + rnd() * 0.01, c = ['#a9825a', '#9c7550', '#b08a60'][Math.floor(rnd() * 3)];
+      m.box(x, 0.6, 0.08 - d / 2, 0.29, 0.4, d, { color: c, mat: MAT.WOOD });
+    }
+    m.box(0, 0.965, 0.08, 0.87, 0.03, 0.02, F);
+    m.box(0, 0.605, 0.08, 0.87, 0.03, 0.02, F);
+    for (const x of [-0.435, 0.435]) m.box(x, 0.605, 0.08, 0.03, 0.39, 0.02, F);
+    for (const y of [0.66, 0.76, 0.86]) m.box(0, y, 0.085, 0.5, 0.03, 0.03, { color: '#3b2a1e', mat: MAT.WOOD });
+    return m;
+  },
+
+  // Iron lamp post about 2.1 high: stepped base, slim post, lantern cage with four corner bars, pointed cap, glowing core at y 1.75.
+  lamp() {
+    const m = mesh(), M = { color: '#3a3f4c', mat: MAT.METAL };
+    m.lathe(0, 0, 0, [[0, 0], [0.2, 0], [0.2, 0.05], [0.15, 0.07], [0.15, 0.12], [0.09, 0.14], [0.09, 0.16], [0, 0.16]], { sides: 10, ...M });
+    m.cyl(0, 0.14, 0, 0.045, 0.04, 1.52, { sides: 8, ...M });
+    m.cyl(0, 1.65, 0, 0.1, 0.1, 0.03, { sides: 8, ...M });
+    for (const [x, z] of [[1, 1], [-1, 1], [-1, -1], [1, -1]]) m.rod([x * 0.085, 1.675, z * 0.085], [x * 0.075, 1.86, z * 0.075], 0.012, 0.012, { sides: 6, ...M });
+    m.cyl(0, 1.855, 0, 0.1, 0.1, 0.035, { sides: 8, ...M });
+    m.cyl(0, 1.885, 0, 0.11, 0, 0.215, { sides: 8, ...M });
+    m.box(0, 1.7, 0, 0.1, 0.1, 0.1, { color: '#ffd890', mat: MAT.GLOW });
+    return m;
+  },
+
+  // Park bench about 1.1 wide: two iron leg frames, three seat planks and two back planks at the rear (negative z).
+  bench() {
+    const m = mesh(), F = { color: '#3a3f4c', mat: MAT.METAL }, W = { color: '#8a6440', mat: MAT.WOOD };
+    for (const x of [-0.48, 0.48]) {
+      m.rod([x, 0, 0.2], [x, 0.44, 0.2], 0.025, 0.025, { sides: 6, ...F });
+      m.rod([x, 0, -0.2], [x, 0.44, -0.2], 0.025, 0.025, { sides: 6, ...F });
+      m.rod([x, 0.42, -0.2], [x, 0.8, -0.3], 0.022, 0.022, { sides: 6, ...F });
+      m.rod([x, 0.025, -0.2], [x, 0.025, 0.2], 0.02, 0.02, { sides: 6, ...F });
+      m.rod([x, 0.405, -0.2], [x, 0.405, 0.2], 0.02, 0.02, { sides: 6, ...F });
+    }
+    for (const z of [-0.13, 0, 0.13]) m.box(0, 0.42, z, 1.1, 0.04, 0.12, W);
+    m.box(0, 0.5, -0.24, 1.1, 0.1, 0.04, W);
+    m.box(0, 0.64, -0.28, 1.1, 0.1, 0.04, W);
+    return m;
+  },
+
+  // Wooden barrel 0.7 high: bulging staves, two iron hoops slightly wider than the body, and a lid.
+  barrel() {
+    const m = mesh(), W = { color: '#8a5a34', mat: MAT.WOOD }, H = { color: '#4a4f5a', mat: MAT.METAL };
+    m.lathe(0, 0, 0, [[0, 0], [0.2, 0], [0.235, 0.04], [0.265, 0.2], [0.28, 0.35], [0.265, 0.5], [0.235, 0.62], [0.2, 0.66], [0, 0.66]], { sides: 10, ...W });
+    for (const [y, r] of [[0.1, 0.246], [0.56, 0.25]]) m.lathe(0, y - 0.015, 0, [[r - 0.02, 0], [r + 0.015, 0], [r + 0.015, 0.03], [r - 0.02, 0.03], [r - 0.02, 0]], { sides: 10, ...H });
+    m.cyl(0, 0.655, 0, 0.22, 0.22, 0.045, { sides: 10, ...W });
+    return m;
+  },
+
+  // Wooden crate 0.62 on a side: corner posts, frame boards on every face and a diagonal brace on the front and back.
+  crate() {
+    const m = mesh(), W = { color: '#8a6440', mat: MAT.WOOD }, E = { color: '#6e4e2e', mat: MAT.WOOD };
+    m.box(0, 0, 0, 0.62, 0.62, 0.62, W);
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) m.box(sx * 0.275, 0.01, sz * 0.275, 0.09, 0.6, 0.09, E);
+    for (const z of [0.315, -0.315]) for (const y of [0.02, 0.56]) m.box(0, y, z, 0.6, 0.04, 0.03, E);
+    for (const sx of [-1, 1]) for (const y of [0.02, 0.56]) m.box(sx * 0.315, y, 0, 0.6, 0.04, 0.03, { ...E, rotY: Math.PI / 2 });
+    const L = Math.hypot(0.44, 0.42), a = Math.atan2(0.42, 0.44), h = 0.035;
+    for (const z of [0.315, -0.315]) m.box(0.0175 * Math.sin(a), 0.31 - 0.0175 * Math.cos(a), z, L, h, 0.03, { ...E, rotZ: a });
+    return m;
+  },
+
+  // A barrel, a crate and a small barrel on one tile, at slightly different angles and scales.
+  barrels() {
+    const m = mesh();
+    m.add(PROPS.barrel(), -0.2, 0, -0.2, 0.9, 0);
+    m.add(PROPS.barrel(), 0.25, 0, -0.25, 0.6, 0.5);
+    m.add(PROPS.crate(), 0.18, 0, 0.2, 0.7, 0.3);
+    return m;
+  },
+
+  // Fallen trunk along x, 1.1 long and 0.2 across, with lighter cut ends, one broken stub and a few moss clumps on top.
+  log() {
+    const m = mesh(), B = { color: '#5a4632', mat: MAT.BARK }, C = { color: '#c9a06c', mat: MAT.WOOD };
+    m.rod([-0.545, 0.2, 0], [0.545, 0.2, 0], 0.2, 0.2, { sides: 12, ...B });
+    m.rod([-0.55, 0.2, 0], [-0.54, 0.2, 0], 0.205, 0.205, { sides: 12, ...C });
+    m.rod([0.54, 0.2, 0], [0.55, 0.2, 0], 0.205, 0.205, { sides: 12, ...C });
+    m.rod([0.15, 0.3, 0.1], [0.22, 0.44, 0.22], 0.045, 0.032, { sides: 6, ...B });
+    for (const [x, r] of [[-0.32, 0.07], [-0.05, 0.06], [0.3, 0.07]]) m.blob(x, 0.385, 0, r, 0.035, r, { detail: 1, color: '#5f7d34', mat: MAT.PLAIN, seed: 2 });
+    return m;
+  },
+
+  // Tree stump about 0.45 high: flared base, three root bumps and a light cut top.
+  stump() {
+    const m = mesh(), B = { color: '#5a4632', mat: MAT.BARK };
+    m.lathe(0, 0, 0, [[0, 0], [0.38, 0], [0.3, 0.06], [0.25, 0.14], [0.23, 0.3], [0.245, 0.42], [0, 0.42]], { sides: 10, ...B });
+    m.cyl(0, 0.415, 0, 0.25, 0.25, 0.035, { sides: 10, color: '#c9a06c', mat: MAT.WOOD });
+    for (const a of [0.3, 2.4, 4.3]) m.blob(0.3 * Math.cos(a), 0.07, 0.3 * Math.sin(a), 0.11, 0.07, 0.09, { detail: 1, ...B });
+    return m;
+  },
+
+  // Four mushrooms of different sizes (largest 0.4 high) with red domed caps, pale stems and pale dots.
+  mushrooms() {
+    const m = mesh();
+    for (const [x, z, h, r] of [[-0.18, -0.08, 0.4, 0.15], [0.14, -0.16, 0.26, 0.1], [0.16, 0.16, 0.2, 0.08], [-0.1, 0.2, 0.14, 0.06]]) {
+      m.lathe(x, 0, z, [[0, 0], [r * 0.4, 0], [r * 0.32, h * 0.3], [r * 0.28, h * 0.55], [0, h * 0.55]], { sides: 8, color: '#e9dcc0', mat: MAT.PLAIN });
+      m.lathe(x, h * 0.5, z, [[0, 0], [r * 0.55, 0], [r, h * 0.12], [r * 0.45, h * 0.4], [0, h * 0.5]], { sides: 8, color: '#b5482f', mat: MAT.PLAIN });
+      for (const [dx, dz] of [[0.3, 0], [-0.15, 0.26]]) m.blob(x + dx * r, h * 0.92, z + dz * r, r * 0.2, r * 0.2, r * 0.2, { detail: 0, color: '#f3ecd9', mat: MAT.PLAIN });
+    }
+    return m;
+  },
+
+  // Stone well 2 by 2 tiles: brick wall with dark water, two posts, a gabled roof, a crossbar and a bucket on a rope.
+  well() {
+    const m = mesh(), W = { color: '#8f8a80', mat: MAT.BRICK }, T = { color: '#6e4a2c', mat: MAT.WOOD }, R = { color: '#8a4a35', mat: MAT.ROOF };
+    m.lathe(0, 0, 0, [[0, 0], [0.8, 0], [0.8, 0.7], [0.65, 0.7], [0.65, 0.05], [0, 0.05]], { sides: 12, ...W });
+    m.lathe(0, 0.35, 0, [[0.64, 0], [0, 0]], { sides: 12, color: '#2a4a52', mat: MAT.WATER });
+    for (const x of [-0.72, 0.72]) m.box(x, 0.68, 0, 0.08, 1.24, 0.08, T);
+    m.box(0, 1.8, 0, 1.6, 0.07, 0.07, T);
+    // gabled roof: a closed triangular prism along x, ridge at y 2.2
+    m.quad([-0.95, 1.9, 0.95], [0.95, 1.9, 0.95], [0.95, 2.2, 0], [-0.95, 2.2, 0], R);
+    m.quad([-0.95, 2.2, 0], [0.95, 2.2, 0], [0.95, 1.9, -0.95], [-0.95, 1.9, -0.95], R);
+    m.quad([-0.95, 1.9, -0.95], [0.95, 1.9, -0.95], [0.95, 1.9, 0.95], [-0.95, 1.9, 0.95], R);
+    m.tri([0.95, 1.9, -0.95], [0.95, 2.2, 0], [0.95, 1.9, 0.95], R);
+    m.tri([-0.95, 1.9, 0.95], [-0.95, 2.2, 0], [-0.95, 1.9, -0.95], R);
+    m.rod([0, 1.83, 0], [0, 0.6, 0], 0.008, 0.008, { sides: 4, color: '#5a4632', mat: MAT.BARK });
+    m.lathe(0, 0.5, 0, [[0, 0], [0.1, 0], [0.12, 0.12], [0, 0.12]], { sides: 10, ...T });
+    return m;
+  },
+
+  // Fountain 3 by 3 tiles: round stone basin with water, a turned pillar, a small upper bowl with water and a finial to about 1.7.
+  fountain() {
+    const m = mesh(), S = { color: '#a39d90', mat: MAT.BRICK }, Wt = { color: '#2a4a52', mat: MAT.WATER };
+    m.lathe(0, 0, 0, [[0, 0], [1.28, 0], [1.35, 0.06], [1.35, 0.4], [1.3, 0.45], [1.2, 0.45], [1.2, 0.1], [0, 0.1]], { sides: 12, ...S });
+    m.lathe(0, 0.34, 0, [[1.18, 0], [0, 0]], { sides: 12, ...Wt });
+    m.lathe(0, 0, 0, [[0, 0.09], [0.2, 0.09], [0.17, 0.2], [0.1, 0.4], [0.1, 0.85], [0.14, 0.92], [0.09, 0.99], [0.09, 1.2], [0.06, 1.25], [0.1, 1.3], [0.04, 1.42], [0.025, 1.6], [0, 1.7]], { sides: 10, ...S });
+    m.lathe(0, 0, 0, [[0, 1.0], [0.3, 1.0], [0.5, 1.04], [0.55, 1.1], [0.55, 1.14], [0.49, 1.14], [0.49, 1.08], [0.25, 1.06], [0, 1.06]], { sides: 10, ...S });
+    m.lathe(0, 1.1, 0, [[0.48, 0], [0, 0]], { sides: 10, ...Wt });
+    return m;
+  },
+
+  // Cluster of five hexagonal pointed crystals leaning outwards, tallest 1.1, on a small rock base.
+  crystal() {
+    const m = mesh(), G = { color: '#4fb4d8', mat: MAT.GLOW };
+    m.blob(0, 0.09, 0, 0.3, 0.08, 0.25, { color: '#6b6570', mat: MAT.ROCK, detail: 2, rough: 0.1, seed: 4 });
+    for (const [x, z, h, r, lean] of [[0, 0, 1, 0.09, 0.05], [0.16, 0.02, 0.77, 0.08, 0.25], [-0.08, 0.14, 0.68, 0.08, 0.25], [-0.1, -0.12, 0.64, 0.075, 0.25], [0.12, -0.1, 0.55, 0.07, 0.25]]) {
+      const phi = Math.atan2(z, x);
+      m.lathe(x, 0.1, z, [[0, 0], [r, 0], [r, h * 0.75], [0, h]], { sides: 6, ...G, rotX: lean * Math.sin(phi), rotZ: -lean * Math.cos(phi) });
+    }
+    return m;
+  },
+
+  // Ancient mossy standing stone 1.35 high, leaning slightly, with three glowing strokes on its front and two moss clumps.
+  rune() {
+    const m = mesh(), st = mesh(), S = { color: '#8d8a82', mat: MAT.ROCK };
+    st.blob(0, 0.675, 0, 0.22, 0.68, 0.2, { ...S, cuts: 7, rough: 0.12, detail: 3, seed: 3, rotZ: 0.06 });
+    m.add(st);
+    // z of the stone's front surface at (x, y), read from its own vertices
+    const front = (x, y) => { let z = -1; for (let i = 0; i < st.data.length; i += 13) if (Math.abs(st.data[i] - x) < 0.04 && Math.abs(st.data[i + 1] - y) < 0.06) z = Math.max(z, st.data[i + 2]); return z; };
+    for (const [[x0, y0], [x1, y1]] of [[[-0.05, 0.35], [-0.05, 0.95]], [[0, 0.55], [0.07, 0.7]], [[0, 0.82], [0.07, 0.98]]])
+      m.rod([x0, y0, front(x0, y0)], [x1, y1, front(x1, y1)], 0.012, 0.012, { sides: 4, color: '#5fc6c0', mat: MAT.GLOW });
+    for (const [x, y] of [[-0.12, 1.2], [0.1, 0.25]]) m.blob(x, y, front(x, y) - 0.01, 0.07, 0.035, 0.05, { detail: 1, color: '#5f7d34', mat: MAT.PLAIN });
+    return m;
+  },
+};
+
+</script>
+<script>
+// Furniture and room props for the 2.5D view: shelves, tables, beds, hearths, pools, rugs, lanterns, banners and torches. Each returns a mesh standing on the floor at the origin.
+Object.assign(PROPS, {
+  // Bookcase 1 wide, 0.42 deep with its back at z -0.5, 1.85 tall: side boards, a moulded top, four shelves and rows of books, some leaning, with gaps holding a pot, jar or scroll.
+  shelf(seed, warm, goods) {
+    const m = mesh(), rnd = seeded(seed), W = warm ? { color: '#b0764a', mat: MAT.WOOD } : { color: '#c9d3da', mat: MAT.PLASTER };
+    const cols = ['#d86058', '#5888c8', '#e8c858', '#60a868', '#e8e4d8', '#9870b8'];
+    const comps = [[0.06, 0.362], [0.392, 0.694], [0.724, 1.026], [1.056, 1.358], [1.388, 1.72]];
+    for (const x of [-0.47, 0.47]) m.box(x, 0, -0.29, 0.06, 1.8, 0.42, W);
+    m.box(0, 0.02, -0.29, 0.9, 0.04, 0.4, W);
+    m.box(0, 1.72, -0.29, 0.9, 0.06, 0.4, W);
+    m.box(0, 1.78, -0.29, 0.98, 0.07, 0.4, W);
+    for (let k = 0; k < 4; k++) m.box(0, comps[k][1], -0.29, 0.9, 0.03, 0.4, W);
+    m.box(0, 0.04, -0.485, 0.9, 1.7, 0.02, W);
+    comps.forEach(([b, t], row) => {
+      let x = -0.41;
+      if (goods) { // a shop: potions, jars, boxes and round stones instead of books
+        for (x = -0.35; x < 0.4; x += 0.135 + rnd() * 0.05) {
+          const g = rnd(), c = cols[Math.floor(rnd() * cols.length)], s = 1.5 + rnd() * 0.5, z = -0.2 - rnd() * 0.06;
+          if (g < 0.35) { m.lathe(x, b, z, [[0, 0], [0.035 * s, 0], [0.04 * s, 0.05 * s], [0.014 * s, 0.085 * s], [0.014 * s, 0.115 * s], [0, 0.115 * s]], { sides: 10, color: c, mat: MAT.PLAIN }); m.cyl(x, b + 0.112 * s, z, 0.015 * s, 0.015 * s, 0.02 * s, { sides: 6, color: '#8a5a38', mat: MAT.PLAIN }); }
+          else if (g < 0.6) { m.cyl(x, b, z, 0.034 * s, 0.037 * s, 0.085 * s, { sides: 10, color: '#d9b98c', mat: MAT.PLAIN }); m.cyl(x, b + 0.08 * s, z, 0.043 * s, 0.034 * s, 0.022 * s, { sides: 10, color: c, mat: MAT.CLOTH }); }
+          else if (g < 0.82) { m.box(x, b, z, 0.068 * s, 0.075 * s, 0.1 * s, { color: '#a9794c', mat: MAT.WOOD }); m.box(x, b, z, 0.018 * s, 0.077 * s, 0.103 * s, { color: c, mat: MAT.CLOTH }); }
+          else m.blob(x, b + 0.036 * s, z, 0.036 * s, 0.036 * s, 0.036 * s, { color: c, mat: MAT.PLAIN, detail: 2 });
+        }
+        return;
+      }
+      while (x < 0.4) {
+        if (rnd() < 0.1) { // a gap with a pot, jar or scroll
+          const g = rnd(), gx = x + 0.04;
+          if (g < 0.34) m.lathe(gx, b, -0.3, [[0, 0], [0.04, 0], [0.05, 0.06], [0.045, 0.09], [0, 0.09]], { sides: 8, color: '#b8643c', mat: MAT.PLAIN });
+          else if (g < 0.67) m.lathe(gx, b, -0.3, [[0, 0], [0.04, 0], [0.045, 0.06], [0.03, 0.1], [0.035, 0.11], [0, 0.11]], { sides: 8, color: '#9cc0d0', mat: MAT.GLASS });
+          else m.cyl(gx, b, -0.3, 0.02, 0.02, 0.1, { sides: 8, color: '#e8d8a8', mat: MAT.PAPER });
+          x += 0.1;
+          continue;
+        }
+        const w = 0.035 + rnd() * 0.035, h = (t - b) * (0.72 + rnd() * 0.2), d = 0.26 + rnd() * 0.03;
+        const c = cols[Math.floor(rnd() * cols.length)], lean = row > 0 && rnd() < 0.06;
+        m.box(x + w / 2, b, -0.3, w, h, d, { color: c, mat: MAT.CLOTH, rotZ: lean ? 0.2 : 0 });
+        if (!lean) m.box(x + w / 2, b + h * 0.7, -0.3 + d / 2 + 0.0075, w * 0.7, 0.02, 0.012, { color: '#f0e8d0', mat: MAT.CLOTH });
+        x += w + 0.006;
+      }
+    });
+    return m;
+  },
+
+  // Table covering w x d tiles less a 0.04 margin, 0.72 tall: plank top with a slight overhang, apron, four turned legs. seed % 4 decides what sits on top: 1 papers, open book and ink pot; 2 potted plant; 3 bread and a mug (warm) or glass flasks (cool); 0 nothing.
+  table(w, d, warm, seed) {
+    const m = mesh(), rnd = seeded(seed), hx = w / 2 - 0.02, hz = d / 2 - 0.02, k = seed % 4, top = 0.72;
+    const L = warm ? { color: '#7a5030', mat: MAT.WOOD } : { color: '#8f9aa6', mat: MAT.METAL };
+    const shades = warm ? ['#9c6a40', '#a87548', '#b3804f'] : ['#e6edf2'], mat = warm ? MAT.WOOD : MAT.PLASTER;
+    const n = Math.max(2, Math.round(2 * hz / 0.16)), pw = 2 * hz / n;
+    for (let i = 0; i < n; i++) { // planks run along x, with a small seam between them
+      const y = 0.65 + rnd() * 0.003;
+      m.box(0, y, -hz + pw * (i + 0.5), 2 * hx, top - y, pw - 0.008, { color: shades[Math.floor(rnd() * shades.length)], mat });
+    }
+    for (const s of [-1, 1]) {
+      m.box(0, 0.58, s * (hz - 0.07), 2 * (hx - 0.06), 0.07, 0.03, L);
+      m.box(s * (hx - 0.07), 0.58, 0, 0.03, 0.07, 2 * (hz - 0.06), L);
+    }
+    const leg = [[0, 0], [0.04, 0], [0.04, 0.03], [0.025, 0.06], [0.02, 0.1], [0.035, 0.3], [0.02, 0.5], [0.03, 0.58], [0.03, 0.66], [0, 0.66]];
+    for (const x of [-1, 1]) for (const z of [-1, 1]) m.lathe(x * (hx - 0.1), 0, z * (hz - 0.1), leg, { sides: 8, ...L });
+    if (k === 1) {
+      for (let i = 0; i < 3; i++) m.box(-0.2 * hx + rnd() * 0.02, top + i * 0.006, 0.3 * hz, 0.3, 0.004, 0.4, { color: '#efe6d0', mat: MAT.PAPER, rotY: (rnd() - 0.5) * 0.5 });
+      const bx = 0.4 * hx, bz = -0.25 * hz;
+      m.box(bx, top, bz, 0.36, 0.02, 0.3, { color: '#6c3a2a', mat: MAT.CLOTH });
+      m.box(bx - 0.09, top + 0.018, bz, 0.17, 0.008, 0.27, { color: '#f4eee0', mat: MAT.PAPER, rotZ: 0.06 });
+      m.box(bx + 0.09, top + 0.018, bz, 0.17, 0.008, 0.27, { color: '#f4eee0', mat: MAT.PAPER, rotZ: -0.06 });
+      m.lathe(-0.4 * hx, top, -0.35 * hz, [[0, 0], [0.05, 0], [0.055, 0.04], [0.05, 0.07], [0.03, 0.08], [0, 0.08]], { sides: 10, color: '#2a2e44', mat: MAT.PLAIN });
+    } else if (k === 2) {
+      const px = 0.3 * hx, pz = 0.2 * hz;
+      m.add(PROPS.pot(), px, top, pz, 0.5);
+      for (let i = 0; i < 4; i++) {
+        const a = i * 1.6 + rnd(), r = 0.04 + rnd() * 0.03;
+        m.blob(px + Math.cos(a) * r, top + 0.2 + rnd() * 0.08, pz + Math.sin(a) * r, 0.065, 0.05, 0.06, { color: '#4f9a4a', mat: MAT.LEAF, detail: 2, rough: 0.15, seed: i + 1 });
+      }
+    } else if (k === 3 && warm) {
+      m.lathe(-0.3 * hx, top, 0.2 * hz, [[0, 0], [0.11, 0], [0.13, 0.015], [0.1, 0.025], [0, 0.025]], { sides: 12, color: '#f2eee6', mat: MAT.PLAIN });
+      m.blob(-0.3 * hx, top + 0.045, 0.2 * hz, 0.075, 0.035, 0.05, { color: '#c98a4a', mat: MAT.PLAIN, detail: 2, seed: 2 });
+      const mx = 0.3 * hx, mz = -0.1 * hz;
+      m.cyl(mx, top, mz, 0.04, 0.04, 0.09, { sides: 10, color: '#d8c8a8', mat: MAT.PLAIN });
+      m.cyl(mx, top + 0.08, mz, 0.035, 0.035, 0.012, { sides: 10, color: '#5a3a22', mat: MAT.PLAIN });
+      m.rod([mx + 0.04, top + 0.075, mz], [mx + 0.08, top + 0.06, mz], 0.008, 0.008, { sides: 6, color: '#d8c8a8', mat: MAT.PLAIN });
+      m.rod([mx + 0.08, top + 0.06, mz], [mx + 0.04, top + 0.02, mz], 0.008, 0.008, { sides: 6, color: '#d8c8a8', mat: MAT.PLAIN });
+    } else if (k === 3) {
+      for (const [x, z] of [[-0.3 * hx, 0.2 * hz], [0.05 * hx, 0.2 * hz], [0.35 * hx, -0.1 * hz]]) {
+        m.lathe(x, top, z, [[0, 0], [0.05, 0], [0.055, 0.05], [0.04, 0.09], [0.02, 0.11], [0, 0.11]], { sides: 10, color: '#63c6e0', mat: MAT.GLOW });
+        m.cyl(x, top + 0.11, z, 0.02, 0.02, 0.05, { sides: 8, color: '#dfeef5', mat: MAT.GLASS });
+        m.cyl(x, top + 0.16, z, 0.024, 0.024, 0.02, { sides: 8, color: '#b08a5c', mat: MAT.WOOD });
+      }
+    }
+    return m;
+  },
+
+  // Kitchen counter w tiles wide, 0.62 deep with its back at z -0.5, 0.85 tall: wooden doors with knobs, a light stone top, a cooking pot with lid on the left and a bowl of fruit on the right.
+  counter(w) {
+    const m = mesh(), W = w - 0.02, n = 2 * Math.round(w), dw = W / n, D = { color: '#b07848', mat: MAT.WOOD };
+    m.box(0, 0, -0.21, W - 0.04, 0.08, 0.46, { color: '#5a4030', mat: MAT.WOOD }); // recessed toe kick
+    m.box(0, 0.08, -0.2, W, 0.7, 0.6, { color: '#8a5a38', mat: MAT.WOOD });
+    m.box(0, 0.78, -0.175, w, 0.07, 0.63, { color: '#e8e0d0', mat: MAT.PLASTER });
+    for (let i = 0; i < n; i++) {
+      const x = -W / 2 + dw * (i + 0.5), s = i % 2 ? -1 : 1;
+      m.box(x, 0.1, 0.11, dw - 0.012, 0.66, 0.02, D);
+      m.box(x, 0.2, 0.13, dw - 0.09, 0.46, 0.01, { color: '#a06c3e', mat: MAT.WOOD });
+      m.blob(x + s * (dw / 2 - 0.045), 0.66, 0.13, 0.018, 0.018, 0.018, { color: '#c08a5c', mat: MAT.WOOD, detail: 1 });
+    }
+    const px = Math.min(-w / 2 + 0.5, -0.2), bx = Math.max(w / 2 - 0.5, 0.2);
+    m.lathe(px, 0.85, -0.2, [[0, 0], [0.13, 0], [0.15, 0.08], [0.16, 0.16], [0.15, 0.18], [0, 0.18]], { sides: 12, color: '#6a6e78', mat: MAT.METAL });
+    m.cyl(px, 1.03, -0.2, 0.165, 0.165, 0.03, { sides: 12, color: '#6a6e78', mat: MAT.METAL });
+    m.blob(px, 1.09, -0.2, 0.03, 0.03, 0.03, { color: '#3a3f4c', mat: MAT.METAL, detail: 1 });
+    m.rod([px - 0.15, 0.97, -0.2], [px - 0.22, 0.97, -0.2], 0.012, 0.012, { sides: 6, color: '#6a6e78', mat: MAT.METAL });
+    m.rod([px + 0.15, 0.97, -0.2], [px + 0.22, 0.97, -0.2], 0.012, 0.012, { sides: 6, color: '#6a6e78', mat: MAT.METAL });
+    m.lathe(bx, 0.85, -0.12, [[0, 0], [0.1, 0], [0.16, 0.05], [0.17, 0.1], [0.15, 0.11], [0, 0.11]], { sides: 12, color: '#9c6a40', mat: MAT.WOOD });
+    ['#d85a3a', '#e0b040', '#7ab050'].forEach((c, i) => {
+      const a = i * 2.1;
+      m.blob(bx + Math.cos(a) * 0.06, 0.98, -0.12 + Math.sin(a) * 0.06, 0.05, 0.05, 0.05, { color: c, mat: MAT.PLAIN, detail: 1, seed: i + 1 });
+    });
+    return m;
+  },
+
+  // Bed 0.92 wide from z -0.5 (headboard 0.95 tall with capped posts) to z 0.72 (footboard 0.5 tall): wooden frame, mattress, a plump pillow and a blanket in `color` with a folded white edge and sagging sides.
+  bed(color) {
+    const m = mesh(), F = { color: '#8a5a38', mat: MAT.WOOD }, S = { color: '#f4f0e8', mat: MAT.CLOTH }, B = { color, mat: MAT.CLOTH };
+    m.box(0, 0.2, -0.47, 0.86, 0.6, 0.06, F);
+    m.box(0, 0.8, -0.465, 0.92, 0.1, 0.06, F);
+    for (const x of [-0.41, 0.41]) {
+      m.cyl(x, 0, -0.465, 0.035, 0.035, 0.92, { sides: 8, ...F });
+      m.blob(x, 0.92, -0.465, 0.04, 0.03, 0.03, { ...F, detail: 1 });
+    }
+    m.box(0, 0.1, 0.115, 0.86, 0.04, 1.11, F);
+    for (const x of [-0.44, 0.44]) m.box(x, 0.08, 0.115, 0.04, 0.22, 1.11, F);
+    for (const x of [-0.4, 0.4]) for (const z of [-0.36, 0.6]) m.cyl(x, 0, z, 0.03, 0.03, 0.12, { sides: 6, ...F });
+    m.box(0, 0.1, 0.69, 0.86, 0.32, 0.04, F);
+    m.box(0, 0.42, 0.69, 0.92, 0.08, 0.06, F);
+    for (const x of [-0.41, 0.41]) {
+      m.cyl(x, 0, 0.685, 0.035, 0.035, 0.47, { sides: 8, ...F });
+      m.blob(x, 0.47, 0.685, 0.04, 0.03, 0.03, { ...F, detail: 1 });
+    }
+    m.box(0, 0.14, 0.125, 0.82, 0.32, 1.07, S);
+    m.blob(0, 0.5, -0.27, 0.2, 0.07, 0.14, { color: '#f7f3ea', mat: MAT.CLOTH, detail: 2, seed: 3 });
+    m.box(0, 0.44, 0.305, 0.92, 0.07, 0.71, B);
+    for (const s of [-1, 1]) m.box(s * 0.455, 0.2, 0.305, 0.02, 0.25, 0.71, B);
+    m.box(0, 0.5, -0.01, 0.9, 0.02, 0.07, S);
+    return m;
+  },
+
+  // Terracotta plant pot 0.36 high, radius about 0.2, with a rim and dark soil inside. No plant.
+  pot() {
+    const m = mesh();
+    m.lathe(0, 0, 0, [[0, 0], [0.14, 0], [0.16, 0.08], [0.19, 0.26], [0.21, 0.33], [0.22, 0.34], [0.22, 0.36], [0.195, 0.36], [0.19, 0.32], [0, 0.32]], { sides: 12, color: '#b8643c', mat: MAT.PLAIN });
+    m.cyl(0, 0.2, 0, 0.188, 0.188, 0.125, { sides: 12, color: '#3a2a1e', mat: MAT.PLAIN });
+    return m;
+  },
+
+  // Fireplace 1 wide with its back at z -0.5, 0.5 deep, 1.5 tall mantel with a vase and a clock, brick breast up to y 2.6, a dark opening with crossed logs and six flames, and a stone hearth in front.
+  fireplace() {
+    const m = mesh(), BR = { color: '#94584a', mat: MAT.BRICK };
+    m.box(0, 0, -0.25, 1, 1.42, 0.5, BR);
+    m.box(0, 1.42, -0.25, 0.8, 1.18, 0.5, BR);
+    m.box(0, 1.42, 0.045, 1, 0.08, 0.11, { color: '#8a5a38', mat: MAT.WOOD });
+    m.lathe(-0.3, 1.5, 0.07, [[0, 0], [0.04, 0], [0.06, 0.08], [0.03, 0.16], [0.045, 0.2], [0.03, 0.22], [0, 0.22]], { sides: 10, color: '#b86a4a', mat: MAT.PLAIN });
+    m.box(0.3, 1.5, 0.06, 0.14, 0.18, 0.06, { color: '#d8c8a0', mat: MAT.WOOD });
+    m.card(0.3, 1.52, 0.095, 0.11, 0.12, { color: '#f8f4e8', mat: MAT.PLASTER });
+    m.rod([0.3, 1.58, 0.1], [0.3, 1.62, 0.1], 0.004, 0.004, { sides: 4, color: '#2a2a2a', mat: MAT.PLAIN });
+    m.box(0, 0.06, 0.011, 0.56, 0.62, 0.012, { color: '#1a1012', mat: MAT.PLAIN });
+    m.box(0, 0, 0.1, 0.8, 0.05, 0.26, { color: '#b5adbb', mat: MAT.ROCK });
+    m.rod([-0.2, 0.09, 0.1], [0.2, 0.09, 0.14], 0.03, 0.03, { sides: 6, color: '#5a3c28', mat: MAT.BARK });
+    m.rod([0.2, 0.09, 0.1], [-0.2, 0.09, 0.14], 0.03, 0.03, { sides: 6, color: '#5a3c28', mat: MAT.BARK });
+    m.card(0, 0.07, 0.15, 0.5, 0.5, { color: '#ff8a2a', mat: MAT.FIRE });
+    return m;
+  },
+
+  // Round healing pool, radius about 0.47: a stone rim of 12 separate blocks 0.3 tall around a disc of water at y 0.22, with a glowing crystal in the middle reaching y 0.55.
+  pool() {
+    const m = mesh(), rnd = seeded(11), R = 0.39;
+    m.cyl(0, 0.2, 0, 0.36, 0.36, 0.02, { sides: 12, color: '#3fa8c8', mat: MAT.WATER });
+    for (let i = 0; i < 12; i++) {
+      const a = i * Math.PI / 6, h = 0.26 + rnd() * 0.04;
+      m.box(R * Math.cos(a), 0, R * Math.sin(a), 0.15, h, 0.18, { color: '#b5adbb', mat: MAT.ROCK, rotY: -a, taper: 0.96 });
+    }
+    m.blob(0, 0.36, 0, 0.07, 0.19, 0.07, { color: '#6fe0f0', mat: MAT.GLOW, detail: 2, rough: 0.05, seed: 5 });
+    return m;
+  },
+
+  // Flat rug w x d tiles less a 0.1 margin, 0.025 thick: main colour, a border band with a thin gold line inside it, a diamond in the middle and short fringe at both ends. Overlays stack 0.006 apart in y.
+  rug(w, d) {
+    const m = mesh(), hx = w / 2 - 0.05, hz = d / 2 - 0.05, ex = hx - 0.06, ez = hz - 0.06;
+    const frame = (fx, fz, t, y, color) => { // four bars, outer half sizes fx and fz, width t
+      m.box(0, y, fz - t / 2, 2 * fx, 0.004, t, { color, mat: MAT.CLOTH });
+      m.box(0, y, -(fz - t / 2), 2 * fx, 0.004, t, { color, mat: MAT.CLOTH });
+      m.box(fx - t / 2, y, 0, t, 0.004, 2 * (fz - t), { color, mat: MAT.CLOTH });
+      m.box(-(fx - t / 2), y, 0, t, 0.004, 2 * (fz - t), { color, mat: MAT.CLOTH });
+    };
+    m.box(0, 0, 0, 2 * hx, 0.025, 2 * hz, { color: '#a83f50', mat: MAT.CLOTH });
+    frame(ex, ez, 0.14, 0.031, '#6c2c3c');
+    frame(ex - 0.0625, ez - 0.0625, 0.015, 0.037, '#e8c070');
+    m.box(0, 0.043, 0, 0.7 * Math.min(ex, ez), 0.004, 0.7 * Math.min(ex, ez), { color: '#e8c070', mat: MAT.CLOTH, rotY: Math.PI / 4 });
+    const n = Math.max(4, Math.round(2 * hz / 0.035)), pitch = 2 * hz / n;
+    for (let i = 0; i < n; i++) for (const s of [-1, 1]) {
+      m.box(s * (hx + 0.02), 0, -hz + pitch * (i + 0.5), 0.05, 0.012, pitch * 0.6, { color: '#e8c070', mat: MAT.CLOTH });
+    }
+    return m;
+  },
+
+  // Door mat 0.9 x 0.62, 0.03 thick: a dark edge, a light inner border and a middle panel, with the overlays stacked 0.006 apart in y.
+  mat() {
+    const m = mesh(), ex = 0.4, ez = 0.26;
+    const frame = (fx, fz, t, y, color) => { // four bars, outer half sizes fx and fz, width t
+      m.box(0, y, fz - t / 2, 2 * fx, 0.004, t, { color, mat: MAT.CLOTH });
+      m.box(0, y, -(fz - t / 2), 2 * fx, 0.004, t, { color, mat: MAT.CLOTH });
+      m.box(fx - t / 2, y, 0, t, 0.004, 2 * (fz - t), { color, mat: MAT.CLOTH });
+      m.box(-(fx - t / 2), y, 0, t, 0.004, 2 * (fz - t), { color, mat: MAT.CLOTH });
+    };
+    m.box(0, 0, 0, 0.9, 0.03, 0.62, { color: '#b84450', mat: MAT.CLOTH });
+    m.box(0, 0.036, 0, 0.7, 0.004, 0.42, { color: '#d86868', mat: MAT.CLOTH });
+    frame(ex, ez, 0.03, 0.042, '#f0b078');
+    return m;
+  },
+
+  // Wall lantern on a wall plane at z 0, middle at y 0 (the caller raises it), reaching z 0.2: iron bracket and back plate, a small cage with a warm core.
+  sconce() {
+    const m = mesh(), M = { color: '#3a3430', mat: MAT.METAL };
+    m.box(0, -0.1, 0, 0.06, 0.2, 0.01, M);
+    m.rod([0, 0.1, 0.005], [0, 0.1, 0.14], 0.01, 0.01, { sides: 6, ...M });
+    m.cyl(0, -0.12, 0.14, 0.05, 0.05, 0.02, { sides: 8, ...M });
+    for (const [x, z] of [[1, 1], [-1, 1], [-1, -1], [1, -1]]) m.rod([x * 0.035, -0.1, 0.14 + z * 0.035], [x * 0.035, 0.1, 0.14 + z * 0.035], 0.006, 0.006, { sides: 4, ...M });
+    m.cyl(0, 0.1, 0.14, 0.06, 0, 0.05, { sides: 8, ...M });
+    m.blob(0, 0, 0.14, 0.03, 0.05, 0.03, { color: '#ffc878', mat: MAT.GLOW, detail: 1 });
+    return m;
+  },
+
+  // Hanging banner: top at y 0, 0.9 wide and 2.4 long with a swallow-tail lower edge, at z 0.06, on a wooden rod with knobs, a gold border line and a gold diamond rune.
+  banner(color) {
+    const m = mesh(), W = { color: '#7a5030', mat: MAT.WOOD }, G = { color: '#e0b050', mat: MAT.CLOTH };
+    m.rod([-0.55, -0.03, 0.07], [0.55, -0.03, 0.07], 0.03, 0.03, { sides: 8, ...W });
+    for (const x of [-0.56, 0.56]) m.blob(x, -0.03, 0.07, 0.04, 0.04, 0.04, { color: '#5a3c24', mat: MAT.WOOD, detail: 1 });
+    const cloth = { color, mat: MAT.CLOTH, n: [0, 0, 1] };
+    m.tri([-0.45, 0, 0.06], [-0.45, -2.4, 0.06], [0, -2.1, 0.06], cloth);
+    m.tri([-0.45, 0, 0.06], [0, -2.1, 0.06], [0.45, 0, 0.06], cloth);
+    m.tri([0, -2.1, 0.06], [0.45, -2.4, 0.06], [0.45, 0, 0.06], cloth);
+    m.box(0, -0.06, 0.068, 0.78, 0.025, 0.01, G);
+    for (const s of [-1, 1]) m.box(s * 0.39, -2.2, 0.068, 0.025, 2.14, 0.01, G);
+    m.quad([0, -0.84, 0.07], [-0.16, -1, 0.07], [0, -1.16, 0.07], [0.16, -1, 0.07], { color: '#e0b050', mat: MAT.CLOTH });
+    return m;
+  },
+
+  // Floor-standing iron brazier 1.3 high: three tripod legs, a pole, a bowl, coals and five pointed flames.
+  torch() {
+    const m = mesh(), rnd = seeded(7), I = { color: '#3a3430', mat: MAT.METAL };
+    for (let i = 0; i < 3; i++) {
+      const a = i * 2.0944 + 0.5;
+      m.rod([0.22 * Math.cos(a), 0.02, 0.22 * Math.sin(a)], [0.05 * Math.cos(a), 0.92, 0.05 * Math.sin(a)], 0.02, 0.014, { sides: 6, ...I });
+    }
+    m.cyl(0, 0, 0, 0.03, 0.025, 0.95, { sides: 8, ...I });
+    m.lathe(0, 0.9, 0, [[0, 0], [0.1, 0], [0.16, 0.08], [0.2, 0.16], [0.18, 0.18], [0, 0.18]], { sides: 10, ...I });
+    for (let i = 0; i < 5; i++) {
+      const a = i * 1.2566 + rnd() * 0.4, r = rnd() * 0.08;
+      m.blob(r * Math.cos(a), 1.08, r * Math.sin(a), 0.05, 0.025, 0.05, { color: '#2a1c14', mat: MAT.PLAIN, detail: 1, seed: i + 1 });
+    }
+    m.card(0, 1.02, 0.02, 0.44, 0.66, { color: '#ff8a2a', mat: MAT.FIRE });
+    return m;
+  },
+});
+
+</script>
+<script>
+// Trees, rocks, plants, ruins and houses for the 2.5D view, and the two textures they need. Loads after w3d-mesh.js.
+const NATURE = (() => {
+const TAU = Math.PI * 2;
+const tone = (hex, k) => [1, 3, 5].map(i => Math.min(1, (parseInt(hex.slice(i, i + 2), 16) / 255) ** 2.2 * k));
+const norm = v => { const l = Math.hypot(...v) || 1; return v.map(a => a / l); };
+const flip = ([a, b, c, d]) => [a, d, c, b]; // texture rows run downwards, card corners upwards
+
+// ---- textures ----
+// Leaf pictures in four cells. Near-neutral: the mesh colour tints them.
+const CELL = { leaves: [0, 0], bough: [1, 0], frond: [0, 1], weeds: [1, 1] };
+const cell = name => { const [a, b] = CELL[name], e = .004; return [a / 2 + e, b / 2 + e, a / 2 + .5 - e, b / 2 + .5 - e]; };
+function leafAtlas() {
+  const N = 512, c = makeCanvas(N * 2, N * 2), g = c.getContext('2d', { willReadFrequently: true }), rnd = seeded(5);
+  const shade = (l, warm = 0) => `rgb(${l * (1 + warm) | 0},${Math.min(255, l * 1.04) | 0},${l * (.82 - warm) | 0})`;
+  const leaf = (x, y, len, wide, a, color, vein) => {
+    g.save(); g.translate(x, y); g.rotate(a); g.fillStyle = color;
+    g.beginPath(); g.moveTo(0, 0); g.quadraticCurveTo(wide, -len * .45, 0, -len); g.quadraticCurveTo(-wide, -len * .45, 0, 0); g.fill();
+    if (vein) { g.strokeStyle = vein; g.lineWidth = 1.6; g.beginPath(); g.moveTo(0, 0); g.lineTo(0, -len * .9); g.stroke(); }
+    g.restore();
+  };
+  const within = (name, draw) => { const [a, b] = CELL[name]; g.save(); g.beginPath(); g.rect(a * N, b * N, N, N); g.clip(); g.translate(a * N, b * N); draw(); g.restore(); };
+  within('leaves', () => {
+    for (let i = 0; i < 330; i++) { // dark leaves behind, light ones in front
+      const k = i / 330, a = rnd() * TAU, r = Math.sqrt(rnd()) * 205 * (1 - .12 * k), l = 92 + 140 * k * (.75 + rnd() * .35);
+      leaf(256 + Math.cos(a) * r, 262 + Math.sin(a) * r, 44 + rnd() * 26, 15 + rnd() * 9, rnd() * TAU, shade(Math.min(245, l), rnd() * .1), i % 2 ? shade(Math.min(250, l * 1.14)) : null);
+    }
+  });
+  within('bough', () => {
+    g.lineCap = 'round';
+    const twig = (x0, y0, x1, y1, dense, size) => {
+      g.strokeStyle = '#6a5b48'; g.lineWidth = size * .16; g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1, y1); g.stroke();
+      const dx = x1 - x0, dy = y1 - y0, a = Math.atan2(dy, dx);
+      for (let i = 0; i < dense; i++) {
+        const t = rnd(), side = i % 2 ? 1 : -1, b = a + side * (.5 + rnd() * .6), len = size * (1.15 - t * .5) * (.7 + rnd() * .5), x = x0 + dx * t, y = y0 + dy * t;
+        g.strokeStyle = shade(100 + 130 * rnd() * (.5 + i / dense * .5)); g.lineWidth = 3.4; g.beginPath(); g.moveTo(x, y); g.lineTo(x + Math.cos(b) * len, y + Math.sin(b) * len); g.stroke();
+      }
+    };
+    for (let i = 0; i < 9; i++) for (const s of [-1, 1]) { const t = i / 9, y = 490 - t * 400, len = 215 * (1 - t) ** .8 + 26; twig(256, y, 256 + s * len, y - len * .5, 62 - i * 3, 34); }
+    twig(256, 510, 256, 26, 120, 38);
+  });
+  within('frond', () => {
+    for (let i = 0; i < 30; i++) for (const s of [-1, 1]) { const t = i / 30, y = 500 - t * 470, len = Math.sin(Math.min(1, t * 1.5 + .25) * Math.PI * .5) * (1 - t) ** .75 * 215 + 10; leaf(256, y, len, 13, s * (1.15 - t * .35), shade(140 + 90 * rnd(), .04), shade(225)); }
+    g.strokeStyle = '#b5b98a'; g.lineWidth = 5; g.beginPath(); g.moveTo(256, 512); g.lineTo(256, 24); g.stroke();
+  });
+  within('weeds', () => {
+    for (let i = 0; i < 60; i++) { const x = 256 + (rnd() - .5) * 250; leaf(x, 514, 190 + rnd() * 250, 12 + rnd() * 14, (x - 256) / 380 + (rnd() - .5) * .5, shade(110 + 115 * (i / 60), .03), shade(215)); }
+    for (let i = 0; i < 16; i++) { const x = 90 + rnd() * 330, y = 70 + rnd() * 200; g.strokeStyle = shade(150); g.lineWidth = 3; g.beginPath(); g.moveTo(x, y); g.lineTo(256 + (x - 256) * .5, 510); g.stroke(); for (let k = 0; k < 6; k++) { g.fillStyle = '#fffaf0'; g.beginPath(); g.arc(x + Math.cos(k) * 9, y + Math.sin(k) * 9, 7, 0, TAU); g.fill(); } }
+  });
+  const img = g.getImageData(0, 0, N * 2, N * 2), d = img.data;
+  for (let i = 0; i < d.length; i += 4) if (d[i + 3] < 8) { d[i] = 150; d[i + 1] = 156; d[i + 2] = 118; } // leaf colour under the clear parts, so edges do not darken when shrunk
+  return img;
+}
+// Tiling noise: red broad clouds, green pebbles, blue fine grain, alpha cracks.
+function noiseMap() {
+  const N = 512, out = new Uint8Array(N * N * 4), hash = (x, y, s) => { let h = Math.imul(x, 374761393) + Math.imul(y, 668265263) + Math.imul(s, 974634777) | 0; h = Math.imul(h ^ h >>> 13, 1274126177); return ((h ^ h >>> 16) >>> 0) / 4294967295; };
+  const value = (cells, seed) => {
+    const grid = new Float32Array(cells * cells); for (let i = 0; i < grid.length; i++) grid[i] = hash(i % cells, i / cells | 0, seed);
+    const step = cells / N, field = new Float32Array(N * N);
+    for (let y = 0; y < N; y++) {
+      const v = y * step, b = v | 0, q = v - b, t = q * q * (3 - 2 * q), r0 = b * cells, r1 = (b + 1) % cells * cells;
+      for (let x = 0; x < N; x++) { const u = x * step, a = u | 0, p = u - a, s = p * p * (3 - 2 * p), a1 = (a + 1) % cells, top = grid[r0 + a] + (grid[r0 + a1] - grid[r0 + a]) * s, low = grid[r1 + a] + (grid[r1 + a1] - grid[r1 + a]) * s; field[y * N + x] = top + (low - top) * t; }
+    }
+    return field;
+  };
+  const sum = (from, octaves, seed) => { const f = new Float32Array(N * N); let amp = .5, total = 0; for (let o = 0; o < octaves; o++) { const v = value(from << o, seed + o); for (let i = 0; i < f.length; i++) f[i] += v[i] * amp; total += amp; amp *= .5; } for (let i = 0; i < f.length; i++) f[i] /= total; return f; };
+  const worley = (cells, seed) => { // [nearest, second nearest minus nearest]
+    const f1 = new Float32Array(N * N), gap = new Float32Array(N * N);
+    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+      const u = x / N * cells, v = y / N * cells, a = u | 0, b = v | 0; let near = 9, next = 9;
+      for (let j = -1; j < 2; j++) for (let i = -1; i < 2; i++) { const p = (a + i + cells) % cells, q = (b + j + cells) % cells, dx = a + i + hash(p, q, seed) - u, dy = b + j + hash(p, q, seed + 1) - v, d = dx * dx + dy * dy; if (d < near) { next = near; near = d; } else if (d < next) next = d; }
+      f1[y * N + x] = Math.sqrt(near); gap[y * N + x] = Math.sqrt(next) - Math.sqrt(near);
+    }
+    return [f1, gap];
+  };
+  const broad = sum(4, 6, 1), fine = sum(32, 4, 20), [pebble] = worley(26, 40), [, crack] = worley(9, 50);
+  for (let i = 0; i < N * N; i++) { out[i * 4] = broad[i] * 255; out[i * 4 + 1] = Math.min(1, pebble[i]) * 255; out[i * 4 + 2] = fine[i] * 255; out[i * 4 + 3] = Math.min(1, crack[i] * 1.6) * 255; }
+  return { size: N, data: out };
+}
+
+// ---- trees ----
+function broadleaf(seed, tall = 1) {
+  const m = mesh(), r = seeded(seed * 31 + 7), crown = [], lean = (r() - .5) * .2, H = 1.25 * tall, bark = { mat: MAT.BARK, color: '#6b5440' };
+  m.lathe(0, 0, 0, [[.3, -.1], [.2, .12], [.145, .45], [.12, H]], { sides: 8, ...bark });
+  for (let i = 0; i < 5; i++) { const a = i / 5 * TAU + r(), d = .3 + r() * .14; m.rod([Math.cos(a) * .1, .04, Math.sin(a) * .1], [Math.cos(a) * d, -.04, Math.sin(a) * d], .09, .03, { sides: 5, ...bark }); }
+  const mid = [lean, H + .95, 0];
+  crown.push([lean, H + 1.5, 0, .72]);
+  for (let i = 0; i < 6; i++) {
+    const a = i / 6 * TAU + r() * .6, d = .62 + r() * .22, y = H + .45 + r() * .65, p = [lean + Math.cos(a) * d, y, Math.sin(a) * d];
+    m.rod([0, H * (.7 + r() * .28), 0], [p[0] * .8, p[1] - .1, p[2] * .8], .07, .025, { sides: 5, ...bark });
+    crown.push([...p, .5 + r() * .17]);
+  }
+  for (const [x, y, z, size] of crown) for (let i = 0; i < 34; i++) {
+    const a = r() * TAU, up = r() * 1.75 - .75, s = Math.sqrt(Math.max(0, 1 - up * up)), d = norm([Math.cos(a) * s, up, Math.sin(a) * s]), k = size * (.62 + r() * .42), p = [x + d[0] * k, y + d[1] * k * .85, z + d[2] * k];
+    const out = norm([p[0] - mid[0], (p[1] - mid[1]) * 1.1 + .25, p[2] - mid[2]]), n = norm(out.map((v, j) => v * .65 + d[j] * .55)), far = Math.hypot(p[0] - mid[0], p[1] - mid[1], p[2] - mid[2]);
+    const w = .46 + r() * .2;
+    m.card(p[0], p[1] - w / 2, p[2], w, w, { mat: MAT.LEAF, uv: cell('leaves'), color: tone('#76894c', .34 + Math.min(1, far / 1.35) ** 2 * .55 + (p[1] - H) * .12), n, sway: .05 + (p[1] - H) * .035, rotY: Math.atan2(d[0], d[2]) + (r() - .5) * 1.1, rotX: -d[1] * .9 + (r() - .5) * .7, rotZ: (r() - .5) * 2 });
+  }
+  return m;
+}
+function conifer(seed, height = 4.6) {
+  const m = mesh(), r = seeded(seed * 17 + 3), uv = flip(cell('bough'));
+  m.lathe(0, 0, 0, [[.24, -.1], [.15, .15], [.11, height * .5], [.01, height * .86]], { sides: 7, mat: MAT.BARK, color: '#5a4636' });
+  for (let y = .5, row = 0; y < height - .12; y += .155 + .05 * r(), row++) {
+    const t = (y - .5) / (height - .5), reach = (1.16 * (1 - t) ** .85 + .1) * (.86 + r() * .26), count = Math.round(9 - t * 4);
+    for (let i = 0; i < count; i++) {
+      const a = i / count * TAU + row * 2.4 + r() * .5, c = Math.cos(a), s = Math.sin(a), len = reach * (.8 + r() * .35), drop = .16 + .34 * (1 - t), w = len * .5 + .1;
+      const root = [c * .03, y + .08, s * .03], tip = [c * len, y - drop * len, s * len], q = (p, e) => [p[0] - s * w * e, p[1], p[2] + c * w * e];
+      m.quad(q(root, -1), q(root, 1), q(tip, 1), q(tip, -1), { mat: MAT.LEAF, uv, color: tone('#6f9256', .34 + .3 * t + .28 * r()), n: norm([c * .75, .62, s * .75]), sway: [.01, .01, .035 + y * .012, .035 + y * .012] });
+    }
+  }
+  m.card(0, height - .42, 0, .34, .52, { mat: MAT.LEAF, uv, color: tone('#6f9256', .75), n: [0, .7, .7], sway: .09 });
+  return m;
+}
+
+// ---- low plants ----
+function bush(seed, berries) {
+  const m = mesh(), r = seeded(seed * 13 + 1);
+  for (let i = 0; i < 64; i++) {
+    const a = r() * TAU, up = r(), s = Math.sqrt(1 - up * up), p = [Math.cos(a) * s * .4, .08 + up * .46, Math.sin(a) * s * .36], w = .26 + r() * .14;
+    m.card(p[0], p[1] - w * .4, p[2], w, w, { mat: MAT.LEAF, uv: cell('leaves'), color: tone('#7d9a42', .3 + up * .5 + r() * .12), n: norm([p[0], p[1] + .12, p[2]]), sway: .02 + up * .03, rotY: a + r(), rotX: -up * .8 });
+  }
+  if (berries) for (let i = 0; i < 16; i++) { const a = r() * TAU, up = .15 + r() * .75, s = Math.sqrt(1 - up * up); m.blob(Math.cos(a) * s * .5, .1 + up * .56, Math.sin(a) * s * .46, .032, .032, .032, { detail: 1, mat: MAT.PETAL }); }
+  return m;
+}
+function fern(seed) {
+  const m = mesh(), r = seeded(seed + 60), [u0, v0, u1, v1] = cell('frond'), vm = (v0 + v1) / 2;
+  for (let i = 0; i < 11; i++) {
+    const a = i / 11 * TAU + r() * .5, c = Math.cos(a), s = Math.sin(a), len = .42 + r() * .16, w = .13, up = .3 + r() * .14, k = .5 + r() * .3;
+    const P = [0, .5, 1].map(t => [c * len * t, up * Math.sin(t * 2.2), s * len * t]), q = (p, e) => [p[0] - s * w * e, p[1], p[2] + c * w * e], n = norm([c * .4, 1, s * .4]);
+    m.quad(q(P[0], -1), q(P[0], 1), q(P[1], 1), q(P[1], -1), { mat: MAT.LEAF, color: tone('#74953c', k), n, uv: [u0, v1, u1, vm], sway: [0, 0, .02, .02] });
+    m.quad(q(P[1], -1), q(P[1], 1), q(P[2], 1), q(P[2], -1), { mat: MAT.LEAF, color: tone('#74953c', k * 1.2), n, uv: [u0, vm, u1, v0], sway: [.02, .02, .05, .05] });
+  }
+  return m;
+}
+function weeds(seed) {
+  const m = mesh(), r = seeded(seed + 90);
+  for (let i = 0; i < 4; i++) m.card((r() - .5) * .2, -.02, (r() - .5) * .2, .5, .42 + r() * .16, { mat: MAT.LEAF, uv: flip(cell('weeds')), color: tone('#7f8f52', .5 + r() * .2), n: norm([0, 1, .5]), sway: .07, rotY: i * Math.PI / 4 + r() * .4 });
+  return m;
+}
+function flower(seed) { // the petals take their colour from each copy
+  const m = mesh(), r = seeded(seed + 30);
+  for (let k = 0; k < 3; k++) {
+    const x = (r() - .5) * .22, z = (r() - .5) * .22, h = .17 + r() * .15, n = 5 + k % 2, size = .042 + r() * .016;
+    m.rod([x * .7, 0, z * .7], [x, h, z], .007, .006, { sides: 3, color: '#5d7f32', sway: .02 });
+    for (let i = 0; i < n; i++) { const a = i / n * TAU, c = Math.cos(a), s = Math.sin(a), b = size * .62; m.quad([x, h, z], [x + c * size - s * b, h + .018, z + s * size + c * b], [x + c * size * 1.75, h + .026, z + s * size * 1.75], [x + c * size + s * b, h + .018, z + s * size - c * b], { mat: MAT.PETAL, n: norm([c * .3, 1, s * .3 + .3]), sway: .03 }); }
+    m.blob(x, h + .02, z, .02, .014, .02, { detail: 1, color: '#e2a92c', sway: .03 });
+  }
+  return m;
+}
+function reeds(seed) {
+  const m = mesh(), r = seeded(seed + 70);
+  for (let i = 0; i < 18; i++) {
+    const x = (r() - .5) * .8, z = (r() - .5) * .7, h = .7 + r() * .6, a = r() * TAU, lean = .05 + r() * .22, w = .022, c = Math.cos(a), s = Math.sin(a), tip = [x + c * lean, h, z + s * lean];
+    m.quad([x - s * w, -.45, z + c * w], [x + s * w, -.45, z - c * w], [tip[0] + s * w * .2, h, tip[2] - c * w * .2], [tip[0] - s * w * .2, h, tip[2] + c * w * .2], { color: tone('#7f9645', .6 + r() * .5), n: norm([c * .3, .6, .7]), sway: [0, 0, .11, .11] });
+    if (i % 4 === 0) m.cyl(tip[0], h - .08, tip[2], .03, .026, .2, { sides: 6, color: '#6a4426', sway: .11 });
+  }
+  return m;
+}
+function lily(seed) {
+  const m = mesh(), r = seeded(seed + 80);
+  for (let k = 0; k < 3; k++) {
+    const x = (r() - .5) * .6, z = (r() - .5) * .6, R = .15 + r() * .1, turn = r() * TAU;
+    for (let i = 0; i < 11; i++) { const a = turn + i / 12 * TAU, b = turn + (i + 1) / 12 * TAU; m.tri([x, .006, z], [x + Math.cos(b) * R, .014, z + Math.sin(b) * R], [x + Math.cos(a) * R, .014, z + Math.sin(a) * R], { color: tone('#5f8a3a', .7 + .3 * r()), n: [0, 1, 0] }); }
+    if (k === seed % 3) for (let ring = 0; ring < 2; ring++) for (let i = 0; i < 7; i++) { const a = i / 7 * TAU + ring * .4, c = Math.cos(a), s = Math.sin(a), w = .03, o = .05 + (1 - ring) * .045, up = .05 + ring * .03; m.quad([x, .02, z], [x + c * o * .6 - s * w, up * .7, z + s * o * .6 + c * w], [x + c * o, up + .02, z + s * o], [x + c * o * .6 + s * w, up * .7, z + s * o * .6 - c * w], { color: ring ? '#fff0f4' : '#e9a3bd', n: norm([c * .4, 1, s * .4]) }); }
+  }
+  return m;
+}
+
+// ---- stone ----
+const rock = (seed, detail = 3) => mesh().blob(0, .16, 0, .52, .4, .44, { seed: seed * 5 + 1, cuts: 9, rough: .14, detail, mat: MAT.ROCK, color: ['#8f8b84', '#867f78', '#989287'][seed % 3] });
+function pebbles(seed) {
+  const m = mesh(), r = seeded(seed + 11);
+  for (let i = 0; i < 6; i++) { const s = .035 + r() * .07; m.blob((r() - .5) * .8, s * .3, (r() - .5) * .8, s * 1.3, s * .8, s, { seed: seed * 9 + i, cuts: 4, rough: .1, detail: 1, mat: MAT.ROCK, color: '#908a80', rotY: r() * TAU }); }
+  return m;
+}
+function cliff(seed, detail = 3) { // one tile of rock wall
+  const m = mesh(), r = seeded(seed * 3 + 2);
+  m.blob(0, .55, 0, .86, 1.5 + r() * .35, .82, { seed: seed * 7 + 2, cuts: 12, rough: .16, detail, mat: MAT.ROCK, color: '#8a8177' });
+  m.blob((r() - .5) * .7, .1, .42, .5, .6 + r() * .3, .42, { seed: seed * 7 + 3, cuts: 9, rough: .15, detail: detail - 1, mat: MAT.ROCK, color: '#80776d' });
+  return m;
+}
+function cave() { // a dark mouth between boulders
+  const m = mesh();
+  for (const s of [-1, 1]) { m.blob(s * .78, .5, .05, .42, 1.2, .5, { seed: 60 + s, cuts: 9, rough: .14, detail: 3, mat: MAT.ROCK, color: '#8a8177' }); m.blob(s * .45, 1.55, .02, .5, .4, .5, { seed: 70 + s, cuts: 8, rough: .14, detail: 3, mat: MAT.ROCK, color: '#80776d' }); }
+  m.quad([-.7, -.1, -.1], [.7, -.1, -.1], [.7, 1.6, -.1], [-.7, 1.6, -.1], { color: '#050508' });
+  return m;
+}
+// Walls of separate worn blocks, so light catches every edge.
+function masonry(m, r, x, y, z, w, h, d, { size = .42, ragged = 0 } = {}) {
+  const rows = Math.max(1, Math.round(h / (size * .62))), rh = h / rows;
+  for (let j = 0; j < rows; j++) {
+    const n = Math.max(1, Math.round(w / size)), shift = j % 2 && n > 1 ? .5 : 0;
+    for (let i = 0; i < n + (shift ? 1 : 0); i++) {
+      const a = Math.max(0, (i - shift) / n), b = Math.min(1, (i + 1 - shift) / n), edge = Math.abs(a + b - 1);
+      if (ragged && j / rows > 1 - ragged * (.25 + .9 * noise3(i * .7 + x * 3, 1, z)) * (.6 + edge * .6)) continue;
+      m.box(x + ((a + b) / 2 - .5) * w, y + j * rh, z, (b - a) * w - .018, rh - .014, d * (.94 + r() * .1), { mat: MAT.ROCK, color: tone(['#a39b8b', '#968e80', '#aea694', '#8c8679'][r() * 4 | 0], .85 + r() * .2), rotY: (r() - .5) * .03, taper: .985 });
+    }
+  }
+}
+function ivy(m, r, x, y, z, w, h, n) {
+  for (let i = 0; i < n; i++) { const s = .24 + r() * .2; m.card(x + (r() - .5) * w, y - r() * r() * h, z + .04 + r() * .05, s, s, { mat: MAT.LEAF, uv: cell('leaves'), color: tone('#728f3c', .5 + r() * .4), n: norm([(r() - .5) * .6, .5, 1]), rotZ: r() * TAU, sway: .015 }); }
+}
+const rubble = (m, r, n, w, z) => { for (let i = 0; i < n; i++) m.box((r() - .5) * w, -.07, z + r() * 1.1, .3 + r() * .28, .2 + r() * .14, .28 + r() * .16, { mat: MAT.ROCK, color: '#9b9384', rotY: r() * TAU, rotZ: (r() - .5) * .5 }); };
+function arch(seed = 1) { // the tall broken gateway
+  const m = mesh(), r = seeded(seed * 41);
+  const gate = (x, z, span, high, thick, ragged) => {
+    for (const s of [-1, 1]) {
+      const px = x + s * (span / 2 + thick / 2);
+      masonry(m, r, px, 0, z, thick, high, thick * .95, { size: .46 });
+      m.box(px, high, z, thick * 1.22, .16, thick * 1.15, { mat: MAT.ROCK, color: '#b0a898' });
+      m.box(px, 0, z, thick * 1.3, .3, thick * 1.25, { mat: MAT.ROCK, color: '#958d7e' });
+    }
+    const R = span / 2 + .2, n = Math.round(R * 7.5);
+    for (let i = 0; i < n; i++) { const a = (i + .5) / n * Math.PI; m.box(x + Math.cos(a) * R, high + .16 + Math.sin(a) * R, z, .44, Math.PI * R / n * .95, thick * .86, { mat: MAT.ROCK, color: tone('#a69e8e', .85 + r() * .25), rotZ: a }); }
+    masonry(m, r, x, high + .2 + R + .12, z, span + thick * 2.1, .95, thick * .8, { size: .5, ragged });
+    for (const s of [-1, 1]) masonry(m, r, x + s * (span / 2 + thick * .55), high + .16, z, thick * .95, R + .12, thick * .76, { size: .4 });
+  };
+  gate(0, 0, 1.5, 3.6, .78, .75);
+  gate(-2.3, .1, 1.15, 1.7, .55, 1.1);
+  masonry(m, r, 2.1, 0, .05, 1.5, 1.5, .5, { ragged: 1.2 });
+  ivy(m, r, -1.1, 3.7, .42, .7, 2.6, 46); ivy(m, r, 1.2, 2.3, .42, .7, 2, 30); ivy(m, r, -2.5, 2.7, .34, 1.8, 1, 30);
+  rubble(m, r, 12, 7, .7);
+  return m;
+}
+function wall(seed = 1, w = 4.2, h = 3.4) {
+  const m = mesh(), r = seeded(seed * 23);
+  masonry(m, r, 0, 0, 0, w, h, .8, { size: .62, ragged: .62 });
+  ivy(m, r, -w * .3, h * .86, .42, w * .4, h * .7, 40); ivy(m, r, w * .25, h * .5, .42, w * .3, h * .5, 22);
+  rubble(m, r, 7, w * 1.2, .7);
+  return m;
+}
+function column(seed = 1) {
+  const m = mesh(), r = seeded(seed * 29), h = 1.3 + r() * 1.5;
+  m.box(0, 0, 0, .8, .18, .8, { mat: MAT.ROCK, color: '#9a9283' });
+  for (let y = .18; y < h; y += .42) m.cyl((r() - .5) * .03, y, (r() - .5) * .03, .29, .285, .41, { sides: 14, mat: MAT.ROCK, color: tone('#aaa292', .85 + r() * .2), rotY: r() * TAU });
+  return m;
+}
+
+// ---- houses ----
+// Five tiles wide, four deep. The origin is the middle of the footprint; the door is in the third column of the front row.
+let labels = null;
+const labelRows = {};
+const labelMap = () => labels ??= makeCanvas(256, 512);
+function labelRow(text) {
+  if (text in labelRows) return labelRows[text];
+  const n = Object.keys(labelRows).length, g = labelMap().getContext('2d'), small = makeCanvas(64, 12), s = small.getContext('2d');
+  s.fillStyle = '#e8d3a2'; s.fillRect(0, 0, 64, 12);
+  drawText(s, text, 32 - (textWidth(text) >> 1), 2, '#3a2a2c', null);
+  g.imageSmoothingEnabled = false;
+  g.drawImage(small, 0, n * 48, 256, 48);
+  return labelRows[text] = n;
+}
+function house({ roof, label: text }) {
+  const m = mesh(), r = seeded(text.length * 7 + text.charCodeAt(0)), W = 4.5, D = 2.75, H = 1.75, front = 1.12, back = front - D, zc = (front + back) / 2, wood = { mat: MAT.WOOD, color: '#5e412c' };
+  m.box(0, -.1, zc, W + .16, .5, D + .16, { mat: MAT.BRICK, color: '#8d867c' });
+  m.box(0, .4, zc, W, H - .4, D, { mat: MAT.PLASTER, color: '#e6d7b8' });
+  for (const x of [-W / 2, W / 2]) for (const z of [front, back]) m.box(x, .38, z, .17, H - .3, .17, wood);
+  for (const z of [front, back]) { m.box(0, .38, z, W, .12, .1, wood); m.box(0, H - .14, z, W + .1, .15, .14, wood); }
+  for (const x of [-1.02, 1.02]) m.box(x, .4, front, .12, H - .5, .09, wood);
+  // roof: two slopes with a thick edge; the gable ends are plaster
+  const rise = 1.42, ez = D / 2 + .42, ex = W / 2 + .34, y0 = H - .16, slope = Math.hypot(ez, rise + .16), tiles = { mat: MAT.ROOF, color: roof };
+  for (const s of [1, -1]) {
+    const a = [-ex * s, y0, zc + ez * s], b = [ex * s, y0, zc + ez * s], c = [ex * s, H + rise, zc], d = [-ex * s, H + rise, zc], lift = p => [p[0], p[1] + .09, p[2]];
+    m.quad(lift(a), lift(b), lift(c), lift(d), { ...tiles, uv: [0, 0, ex * 2, slope] });
+    m.quad(a, b, lift(b), lift(a), { mat: MAT.WOOD, color: '#4e3526' });
+    m.quad(d, c, b, a, { mat: MAT.WOOD, color: '#6a4c36' });
+  }
+  for (const s of [-1, 1]) {
+    const x = s * (W / 2 - .01), P = [[x, H - .05, zc + D / 2], [x, H - .05, zc - D / 2], [x, H + rise - .1, zc]];
+    m.tri(...(s > 0 ? P : [P[1], P[0], P[2]]), { mat: MAT.PLASTER, color: '#dccba8' });
+    for (const e of [-1, 1]) m.rod([s * (ex + .02), y0 + .04, zc + ez * e], [s * (ex + .02), H + rise + .06, zc], .06, .06, { ...wood, sides: 4 });
+  }
+  m.rod([-ex - .05, H + rise + .1, zc], [ex + .05, H + rise + .1, zc], .085, .085, { sides: 8, ...tiles });
+  // door and step
+  m.box(0, -.05, front + .22, 1.15, .14, .5, { mat: MAT.BRICK, color: '#9a9388' });
+  m.box(0, .08, front + .02, .86, 1.28, .12, wood); m.box(0, .09, front + .06, .66, 1.16, .07, { mat: MAT.WOOD, color: '#8a5a34' });
+  m.box(0, .86, front + .1, .34, .24, .015, { mat: MAT.GLASS, color: '#86a9b8' }); m.blob(.22, .62, front + .12, .035, .035, .035, { detail: 1, mat: MAT.METAL, color: '#b89a4a' });
+  // windows with shutters and flower boxes
+  for (const x of [-1.6, 1.6]) {
+    m.box(x, .72, front + .02, .72, .68, .08, wood); m.box(x, .77, front + .045, .58, .57, .05, { mat: MAT.GLASS, color: '#7fa3b4' });
+    m.box(x, .77, front + .075, .035, .57, .02, wood); m.box(x, 1.04, front + .075, .58, .035, .02, wood);
+    for (const s of [-1, 1]) m.box(x + s * .47, .74, front + .05, .21, .63, .05, { mat: MAT.WOOD, color: roof });
+    m.box(x, .58, front + .13, .84, .13, .18, { mat: MAT.WOOD, color: '#7a5236' });
+    for (let i = 0; i < 9; i++) {
+      m.card(x - .36 + i * .09, .66, front + .13, .17, .17, { mat: MAT.LEAF, uv: cell('leaves'), color: tone('#7a9a40', .7), n: [0, .7, .7], rotY: r() });
+      if (i % 2) m.blob(x - .36 + i * .09, .82, front + .18, .035, .035, .035, { detail: 1, color: ['#e2657a', '#f0c24a', '#f2ece0'][i % 3] });
+    }
+  }
+  // hanging name board
+  const v = labelRow(text) * 48 / 512, len = Math.max(.9, (textWidth(text) + 6) / 64 * 2.3), y = H - .06, z = front + .5, u = len / 2.3 / 2;
+  m.box(0, y, z, len + .1, .5, .06, wood);
+  m.quad([-len / 2, y + .04, z + .035], [len / 2, y + .04, z + .035], [len / 2, y + .46, z + .035], [-len / 2, y + .46, z + .035], { mat: 13, uv: [.5 - u, v + 47 / 512, .5 + u, v + 1 / 512] });
+  for (const s of [-1, 1]) m.box(s * len * .4, y + .5, z - .12, .03, .16, .03, { mat: MAT.METAL, color: '#3a3f4c' });
+  m.box(1.35, H + .3, zc - .25, .5, 1.75, .5, { mat: MAT.BRICK, color: '#94796a' }); m.box(1.35, H + 2.05, zc - .25, .6, .12, .6, { mat: MAT.BRICK, color: '#857a70' });
+  return m;
+}
+return { leafAtlas, noiseMap, labelMap, broadleaf, conifer, bush, fern, weeds, flower, reeds, lily, rock, pebbles, cliff, cave, arch, wall, column, house };
+})();
+
+</script>
+<script>
+// Indoors for the 2.5D view: the shells of houses, gyms and battle halls, and what stands in them. Loads after w3d-furniture.js and w3d-nature.js.
+// A room is open towards the viewer and above, like a stage. Walls meet the map: the back wall's face is at z = 2, the sides at x = 0 and x = width.
+const ROOMS = (() => {
+const STYLES = {
+  warm: { floor: MAT.PLANKS, floorC: '#b98553', wall: MAT.PAPER, wallC: '#ecd2ac', trim: '#8a5636', wood: MAT.WOOD, cap: '#4a3026' },
+  cool: { floor: MAT.TILES, floorC: '#cfdadf', wall: MAT.PAPER, wallC: '#bdd5dc', trim: '#6f8798', wood: MAT.PLASTER, cap: '#2f3f4d' },
+  stone: { floor: MAT.FLAGS, floorC: '#a6957b', wall: MAT.BRICK, wallC: '#a88c6e', trim: '#8d7760', wood: MAT.ROCK, cap: '#3a2f2a' },
+};
+const HIGH = 2.7;
+// Which look a map has, from the art it already uses
+const styleOf = id => { const art = MAPS[id].art ?? id; return art === 'gym' ? 'stone' : art === 'lab' ? 'cool' : 'warm'; };
+const windowsOf = (id, w) => styleOf(id) === 'stone' ? [] : [...Array(w).keys()].filter(x => x % 4 === 2 && MAPS[id].rows[2][x] !== 'x');
+
+function wallRun(m, s, from, to, holes) { // the back wall with real window openings, so the sun falls through them
+  const lo = 1.02, hi = 2.08, half = .62, piece = (a, b, y, h) => { if (b - a > .001) m.box((a + b) / 2, y, 1.85, b - a, h, .3, { mat: s.wall, color: s.wallC }); };
+  let x = from;
+  for (const c of holes) {
+    piece(x, c - half, 0, HIGH); piece(c - half, c + half, 0, lo); piece(c - half, c + half, hi, HIGH - hi); x = c + half;
+    const W = { mat: s.wood, color: s.trim };
+    for (const k of [-1, 1]) m.box(c + k * half, lo - .04, 2.01, .09, hi - lo + .1, .12, W);
+    m.box(c, hi, 2.01, half * 2 + .2, .1, .14, W); m.box(c, lo - .1, 2.05, half * 2 + .28, .09, .26, W);
+    m.box(c, lo, 1.86, .05, hi - lo, .05, W); m.box(c, (lo + hi) / 2, 1.86, half * 2, .05, .05, W);
+    m.quad([c - half, lo, 1.74], [c + half, lo, 1.74], [c + half, hi, 1.74], [c - half, hi, 1.74], { mat: MAT.PANE, color: '#ffffff', uv: [0, 0, 1, 1] });
+    for (const k of [-1, 1]) for (let i = 0; i < 4; i++) m.box(c + k * (half + .03 + i * .065), lo - .16, 2.1 + (i & 1) * .03, .075, hi - lo + .3, .05, { mat: MAT.CLOTH, color: s.floor === MAT.TILES ? '#8fb3c4' : '#b4564e' });
+    m.rod([c - half - .36, hi + .16, 2.12], [c + half + .36, hi + .16, 2.12], .022, .022, { mat: MAT.METAL, color: '#5a4636' });
+  }
+  piece(x, to, 0, HIGH);
+}
+function shell(id) {
+  const { rows } = MAPS[id], w = rows[0].length, h = rows.length, s = STYLES[styleOf(id)], m = mesh(), holes = windowsOf(id, w).map(x => x + .5), T = { mat: s.wood, color: s.trim };
+  m.quad([0, 0, h], [w, 0, h], [w, 0, 2], [0, 0, 2], { mat: s.floor, color: s.floorC });
+  m.box(w / 2, -.34, h + .06, w + .6, .33, .14, T); // the edge of the stage
+  wallRun(m, s, -.3, w + .3, holes);
+  for (const x of [-.15, w + .15]) m.box(x, 0, h / 2 + .9, .3, HIGH, h - 1.8, { mat: s.wall, color: s.wallC });
+  for (const [y, hi, d] of [[0, .26, .07], [.95, .05, .05], [HIGH - .16, .16, .1]]) { // skirting, rail and cornice
+    if (y !== .95 || s.floor === MAT.PLANKS) {
+      let x = 0; for (const c of y === .95 ? holes : []) { m.box((x + c - .62) / 2, y, 2 + d / 2, c - .62 - x, hi, d, T); x = c + .62; }
+      if (w - x > .01) m.box((x + w) / 2, y, 2 + d / 2, w - x, hi, d, T);
+    }
+    if (y !== .95 || s.floor === MAT.PLANKS) for (const k of [0, 1]) m.box(k ? w - d / 2 : d / 2, y, h / 2 + 1, d, hi, h - 2, T);
+  }
+  // dark caps where the walls are cut open
+  m.box(w / 2, HIGH, 1.85, w + .6, .05, .32, { color: s.cap, mat: MAT.CLOTH }); for (const x of [-.15, w + .15]) m.box(x, HIGH + .001, h / 2 + .9, .32, .05, h - 1.8, { color: s.cap, mat: MAT.CLOTH });
+  if (s.floor === MAT.FLAGS) for (const x of [0, w / 3, w * 2 / 3, w]) { const a = Math.min(w - .28, Math.max(.28, x)); m.box(a, 0, 2.12, .5, .3, .34, T); m.box(a, .3, 2.1, .38, HIGH - .55, .26, T); m.box(a, HIGH - .25, 2.12, .5, .25, .34, T); }
+  // an unseen ceiling keeps the sun out, except through the windows
+  m.quad([-3, HIGH, h + 5], [w + 3, HIGH, h + 5], [w + 3, HIGH, 1.7], [-3, HIGH, 1.7], { mat: MAT.SHADE });
+  return m;
+}
+// A battle hall: wide stone (or wooden) room with pillars, tall windows and a trodden ring
+function hall(style) {
+  const s = STYLES[style], m = mesh(), T = { mat: s.wood, color: s.trim }, back = -21, side = 14.5, top = 12, at = [-9.6, -4.8, 0, 4.8, 9.6];
+  m.quad([-side, 0, 11], [side, 0, 11], [side, 0, back], [-side, 0, back], { mat: s.floor, color: s.floorC });
+  let x = -side; const B = { mat: s.wall, color: s.wallC }, piece = (a, b, y, h) => m.box((a + b) / 2, y, back - .5, b - a, h, 1, B);
+  for (const c of at) {
+    piece(x, c - .85, 0, top); piece(c - .85, c + .85, 0, 3.2); piece(c - .85, c + .85, 6.9, top - 6.9); x = c + .85;
+    m.box(c, 3.05, back + .06, 2.1, .2, .3, T); m.box(c, 6.9, back + .06, 2.1, .25, .3, T); for (const k of [-1, 1]) m.box(c + k * .92, 3.2, back + .05, .18, 3.7, .22, T);
+    m.box(c, 3.2, back - .4, .07, 3.7, .07, T); for (const y of [4.4, 5.6]) m.box(c, y, back - .4, 1.7, .07, .07, T);
+    m.quad([c - .85, 3.2, back - .8], [c + .85, 3.2, back - .8], [c + .85, 6.9, back - .8], [c - .85, 6.9, back - .8], { mat: MAT.PANE, uv: [0, 0, 1, 1] });
+  }
+  piece(x, side, 0, top);
+  for (const k of [-1, 1]) m.box(k * (side + .5), 0, -5, 1, top, 33, B);
+  m.box(0, 0, back + .12, side * 2, .5, .24, T); m.box(0, 8, back + .12, side * 2, .4, .3, T);
+  for (const k of [-1, 1]) for (const z of [-19, -13, -7]) { // pillars along both sides
+    const a = k * 11.6; m.box(a, 0, z, 1.5, .5, 1.5, T); m.cyl(a, .5, z, .52, .46, 7.2, { ...T, sides: 18 }); m.box(a, 7.7, z, 1.5, .5, 1.5, T); m.box(a, 8.2, z, 1, 3.8, 1, B);
+  }
+  m.lathe(1.6, 0, -4, [[8.6, .004], [8.6, .05], [8.2, .05], [8.2, .004]], { sides: 64, ...T }); // the ring
+  m.quad([-20, top, 14], [20, top, 14], [20, top, back - 1], [-20, top, back - 1], { mat: MAT.SHADE });
+  return m;
+}
+function spikes(seed) { // stone hanging from a cave roof; the origin is at the roof
+  const m = mesh(), r = seeded(seed * 17 + 3);
+  for (let i = 0; i < 5; i++) { const a = r() * 6.28, d = i ? .25 + r() * .45 : 0, l = (i ? .7 : 1.7) * (.7 + r() * .6); m.lathe(Math.cos(a) * d, -l, Math.sin(a) * d, [[0, 0], [.05, l * .25], [.11, l * .6], [.3, l + .1]], { sides: 9, mat: MAT.ROCK, color: '#857d78' }); }
+  return m;
+}
+return { shell, hall, spikes, styleOf, windowsOf };
+})();
+
+</script>
+<script>
+// All shader code of the 2.5D view (WebGL2). Colours are linear until the last pass.
+const W3D_SHADERS = (() => {
+const COMMON = `
+uniform mat4 uVP, uSunVP;
+uniform vec3 uEye, uFwd, uSun, uSunC, uSkyC, uGroundC, uFogC, uFogSun, uTint;
+uniform vec4 uFog;            // density, height falloff, start, strength of cloud shadows
+uniform float uTime, uNight, uDim, uExposure, uWind;
+uniform highp sampler2DShadow uShadow;
+uniform sampler2D uNoise;
+uniform vec4 uLights[12]; uniform vec3 uLightC[12]; uniform int uLightN;
+uniform vec4 uBlobs[16]; uniform int uBlobN; // feet: x, z, radius, strength
+uniform vec2 uHoleIn; // in a room: the height below which furniture never hides anyone, and where the player stands; 0 outdoors
+uniform vec4 uHole;           // window around the player: pixel x, y, radius, distance
+const float PI = 3.14159265;
+float ign(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(.06711056, .00583715)))); }
+vec4 noise(vec2 p) { return textureLod(uNoise, p, 0.); }
+vec3 windAt(vec2 p) { // how far a blade tip leans, in world units per unit of sway
+  float gust = noise(p * .011 - vec2(uTime * .022, uTime * .009)).r;
+  gust = smoothstep(.32, .72, gust);
+  float flutter = sin(uTime * 2.6 + p.x * 1.9 + p.y * 1.3) * .35 + sin(uTime * 4.3 + p.x * 3.1 - p.y * 2.2) * .16;
+  return vec3(1., -.12, .35) * (gust * 1.5 + flutter * (.35 + gust)) * uWind;
+}`;
+const LIGHT = `
+float clouds(vec3 p) { return mix(1., smoothstep(.38, .56, noise((p.xz + uSun.xz / max(uSun.y, .2) * -p.y) * .0085 + uTime * vec2(.0016, .0007)).r) * .75 + .25, uFog.w); }
+float shade(vec3 p, vec3 n, int taps, float spread) {
+  vec3 s = (uSunVP * vec4(p + n * .05, 1.)).xyz * .5 + .5;
+  vec2 edge = abs(s.xy - .5);
+  float outside = smoothstep(.44, .5, max(edge.x, edge.y));
+  if (outside >= 1. || s.z > 1.) return .92;
+  float turn = ign(gl_FragCoord.xy) * 6.2832, sum = 0.;
+  for (int i = 0; i < taps; i++) {
+    float r = sqrt((float(i) + .5) / float(taps)), a = float(i) * 2.39996 + turn;
+    sum += texture(uShadow, vec3(s.xy + vec2(cos(a), sin(a)) * r * spread, s.z - .0011));
+  }
+  return mix(sum / float(taps), .92, outside);
+}
+float feet(vec3 p) { // contact shadow under everyone
+  float k = 1.;
+  for (int i = 0; i < uBlobN; i++) { vec2 d = (p.xz - uBlobs[i].xy) / uBlobs[i].z; d.y *= 1.7; k *= 1. - uBlobs[i].w * exp(-dot(d, d) * 2.2); }
+  return k;
+}
+vec3 lit(vec3 albedo, vec3 n, vec3 p, float sun, float ao, float thin) {
+  vec3 v = normalize(uEye - p);
+  float nl = dot(n, uSun), up = n.y * .5 + .5;
+  vec3 l = uSunC * sun * (max(nl, 0.) + thin * (max(-nl, 0.) * .55 + pow(max(dot(-v, uSun), 0.), 4.) * 1.3));
+  l += mix(uGroundC, uSkyC, up) * ao;
+  l += uSunC * vec3(.085, .075, .035) * ao * (1.15 - up); // sunlight thrown back by the grass
+  for (int i = 0; i < uLightN; i++) {
+    vec3 d = uLights[i].xyz - p; float r = length(d), k = max(0., 1. - r / uLights[i].w);
+    l += uLightC[i] * k * k * (.35 + .65 * max(dot(n, d / max(r, .01)), 0.));
+  }
+  return albedo * l;
+}
+vec3 fogged(vec3 c, vec3 p) {
+  vec3 d = p - uEye; float far = max(0., length(d) - uFog.z);
+  float f = (1. - exp(-pow(far * uFog.x, 1.35))) * exp(-max(p.y, 0.) * uFog.y);
+  vec3 haze = mix(uFogC, uFogSun, pow(max(dot(normalize(d), uSun), 0.), 5.));
+  return mix(c * uTint, haze, clamp(f, 0., 1.)) * uDim;
+}
+vec3 bump(vec3 n, vec3 p, float h, float k) {
+  vec3 dx = dFdx(p), dy = dFdy(p), r1 = cross(dy, n), r2 = cross(n, dx);
+  float det = dot(dx, r1);
+  return normalize(abs(det) * n - k * sign(det) * (dFdx(h) * r1 + dFdy(h) * r2));
+}
+// The tone curve of the last pass backwards, so pixel art keeps the colours it was painted with.
+vec3 curveBack(vec3 y) { y = clamp(y, 0., .94); vec3 a = 2.43 * y - 2.51, b = .59 * y - .03, c = .14 * y; return (-b - sqrt(b * b - 4. * a * c)) / (2. * a) / uExposure; }`;
+
+const GROUND_TEX = `
+uniform sampler2D uGround; uniform vec4 uArea; uniform vec3 uGrassA, uGrassB, uDirtC, uRockC;
+vec4 groundAt(vec2 p) { // red bare earth, green water, blue rock floor, alpha tall grass
+  vec2 w = (texture(uNoise, p * .11).rb - .5) * .55 + (texture(uNoise, p * .5).rb - .5) * .16;
+  return texture(uGround, (p + w - uArea.xy) / uArea.zw);
+}`;
+
+const programs = {
+  mesh: {
+    vs: `
+layout(location=0) in vec3 aPos; layout(location=1) in vec3 aNrm; layout(location=2) in vec3 aCol; layout(location=3) in vec4 aUv;
+layout(location=4) in vec4 iPos; layout(location=5) in vec4 iRot; // x y z scale; yaw, hue, height, seed
+uniform bool uCasting;
+out vec3 vPos, vNrm, vCol; out vec2 vUv; out vec4 vExtra; flat out int vMat;
+void main() {
+  float c = cos(iRot.x), s = sin(iRot.x);
+  vec3 p = aPos * iPos.w * vec3(1, iRot.z, 1);
+  p = vec3(p.x * c + p.z * s, p.y, p.z * c - p.x * s) + iPos.xyz;
+  p += windAt(iPos.xz + aPos.xz * .6) * aUv.w * iPos.w;
+  vNrm = normalize(vec3(aNrm.x * c + aNrm.z * s, aNrm.y, aNrm.z * c - aNrm.x * s));
+  vPos = p; vCol = aCol; vUv = aUv.xy; vMat = int(aUv.z + .5);
+  vExtra = vec4(iRot.y, iRot.w, aPos.y, aPos.y * iPos.w * iRot.z);
+  gl_Position = (uCasting ? uSunVP : uVP) * vec4(p, 1);
+}`,
+    fs: `
+in vec3 vPos, vNrm, vCol; in vec2 vUv; in vec4 vExtra; flat in int vMat;
+uniform sampler2D uLeaves, uLabels; uniform bool uCasting; uniform float uMoss; uniform vec3 uZenith, uHorizon;
+layout(location=0) out vec4 outC;
+vec4 tri(vec3 p, vec3 n, float k) { vec3 w = pow(abs(n), vec3(4)); w /= w.x + w.y + w.z; return texture(uNoise, p.zy * k) * w.x + texture(uNoise, p.xz * k) * w.y + texture(uNoise, p.xy * k) * w.z; }
+void main() {
+  float alpha = 1.;
+  if (vMat == 7) {
+    float a = texture(uLeaves, vUv).a;
+    if (uCasting) { if (a < .45) discard; return; }
+    alpha = clamp((a - .42) / max(fwidth(a), .0001) + .5, 0., 1.);
+  } else if (uCasting) { if (vMat == 17 || vMat == 21) discard; return; } // sun comes through window panes
+  if (vMat == 18) discard;
+  float flame = 0.;
+  if (vMat == 21) { // licking flames on a card
+    float y = vUv.y, lick = texture(uNoise, vec2(vUv.x * .16 + vPos.x * .31, y * .2 - uTime * .32)).r - .5, wave = texture(uNoise, vec2(vPos.x * .7 + .4, y * .12 - uTime * .22)).r - .5;
+    flame = 1. - abs((vUv.x - .5) * 2. + wave * y * 1.7) / (.95 * pow(max(0., 1. - y), .7) * smoothstep(-.25, .22, y) + .001) + lick * 1.5 * (.35 + y);
+    alpha = smoothstep(0., .22, flame);
+  }
+  vec3 p = vPos; float away = dot(p - uEye, uFwd);
+  if (uHoleIn.x > 0. ? p.y > uHoleIn.x && p.z > uHoleIn.y : p.y > .1 && away < uHole.w - ((vMat == 7 || vMat == 9) && vPos.y > .8 ? .1 : 1.1)) alpha *= mix(.06, 1., smoothstep(uHole.z * .6, uHole.z, length((gl_FragCoord.xy - uHole.xy) * vec2(1., .85))));
+  alpha *= smoothstep(1.2, 3.2, away);
+  if (alpha < .02) discard;
+  vec3 n = normalize(vNrm), c = vCol, glow = vec3(0);
+  if (!gl_FrontFacing && vMat != 7 && vMat != 0 && vMat != 10) n = -n;
+  float thin = 0., ao = mix(.5, 1., smoothstep(0., .5, vExtra.w)), shine = 0.;
+  if (vMat == 1) {
+    vec4 a = tri(p, n, .23), b = tri(p, n, .9);
+    float h = a.r * .55 + b.r * .25 + b.b * .12 + min(a.a, .5) * .35;
+    n = bump(n, p, a.r * .55 + b.r * .25, .3); // only the smooth layers: fine ones turn into speckles far away
+    c *= .5 + h * .95; c = mix(c, c * vec3(1.12, 1., .84), a.b);
+    float moss = smoothstep(.52, .8, n.y * .55 + a.r * .65 - .06) * uMoss * smoothstep(.08, .4, vExtra.w);
+    c = mix(c, uGround2() * (.55 + b.b * .7), moss * .85);
+  } else if (vMat == 2) {
+    vec2 q = vUv * vec2(2.6, 4.6); q.x += floor(q.y) * .5 + floor(q.y * .5) * .13; vec2 f = fract(q), e = min(f, 1. - f) * vec2(1.6, 1.); float id = fract(sin(dot(floor(q), vec2(12.99, 78.23))) * 4375.5), gap = smoothstep(.02, .11, min(e.x, e.y)), g = texture(uNoise, vUv * .8).b;
+    n = bump(n, p, gap * .09 + g * .05, 1.); c *= mix(.42, .74 + id * .42, gap) * (.75 + g * .5);
+  } else if (vMat == 3) {
+    float g = texture(uNoise, vec2(vUv.x * 2.6, vUv.y * .28) + vCol.rg * 3.).b, ring = texture(uNoise, vUv * vec2(1.3, .12)).r;
+    n = bump(n, p, g * .03, 1.); c *= .55 + g * .55 + ring * .35;
+  } else if (vMat == 4) {
+    vec2 q = vUv * vec2(3.4, 4.2); float row = floor(q.y); q.x += mod(row, 2.) * .5; vec2 f = fract(q); float id = fract(sin(dot(floor(q), vec2(12.99, 78.23))) * 4375.5), round_ = length(vec2((f.x - .5) * 1.25, max(0., .42 - f.y) * 1.5)), gap = smoothstep(.64, .56, round_);
+    n = bump(n, p, gap * (1. - f.y) * .16, 1.); c *= mix(.4, 1., gap) * (.5 + id * .34) * (1.08 - f.y * .42) * (.82 + texture(uNoise, vUv * .6).b * .36);
+    c = mix(c, vec3(.1, .14, .035), smoothstep(.62, .78, texture(uNoise, p.xz * .16).r) * .55); shine = .12;
+  } else if (vMat == 5) {
+    float g = texture(uNoise, p.xy * .3 + p.z * .2).r, d = texture(uNoise, p.xy * 1.2 + p.z).b;
+    n = bump(n, p, d * .02, 1.); c *= .78 + g * .3 + d * .12; c *= mix(vec3(.62, .55, .45), vec3(1), smoothstep(.35, .95, vExtra.z + g * .3));
+  } else if (vMat == 6) {
+    vec3 r = reflect(normalize(p - uEye), n); c = mix(c * .35, uSkyC * .8, .25 + .5 * clamp(r.y, 0., 1.)); glow = vec3(1., .62, .24) * 3.2 * uNight; shine = .6;
+  } else if (vMat == 7) {
+    vec3 t = texture(uLeaves, vUv).rgb; c *= t * t * 2.3;
+    c *= mix(vec3(1.16, .98, .78), vec3(.8, .96, 1.), vExtra.x); ao = clamp(dot(vCol, vec3(5.)), .35, 1.); thin = .9;
+  } else if (vMat == 8) { glow = c * (vCol.r > vCol.b ? mix(.55, 5., uNight) : 1.1 + .4 * sin(uTime * 1.4 + vExtra.y * 9.)); }
+  else if (vMat == 9) {
+    float g = texture(uNoise, vec2(vUv.x * 1.6, vUv.y * .35)).r, b = texture(uNoise, vec2(vUv.x * 3.2, vUv.y * .7)).b, k = g * .6 + b * .4;
+    n = bump(n, p, k * .13, 1.); c *= .35 + k * 1.15; c = mix(c, vec3(.12, .17, .04), smoothstep(.55, .75, g + .2 - vExtra.w * .4) * .6);
+  } else if (vMat == 10) { float h = vExtra.x * 5.; c = h < 1. ? vec3(.92, .9, .84) : h < 2. ? vec3(.95, .72, .1) : h < 3. ? vec3(.82, .16, .2) : h < 4. ? vec3(.36, .27, .8) : vec3(.9, .4, .6); thin = .6; }
+  else if (vMat == 11) shine = .5;
+  else if (vMat == 12) { c *= .6; shine = 1.2; n = bump(n, p, texture(uNoise, p.xz * .3 + uTime * .04).b * .05, 1.); }
+  else if (vMat == 13) { c = texture(uLabels, vUv).rgb; c *= c; }
+  else if (vMat >= 14 && vMat <= 16) { // floors: planks, tiles, flagstones
+    float px = fwidth(p.x) + fwidth(p.z); vec2 q, size = vMat == 14 ? vec2(2.2, .25) : vMat == 15 ? vec2(.5) : vec2(1.15, .9);
+    float row = floor(p.z / size.y); q = vec2(p.x / size.x + (vMat == 15 ? 0. : fract(sin(row * 78.23) * 437.5)), p.z / size.y);
+    vec2 f = fract(q), e = min(f, 1. - f) * size; float id = fract(sin(dot(floor(q), vec2(12.99, 78.23))) * 4375.5), wide = vMat == 16 ? .028 : .011;
+    float gap = mix(smoothstep(wide * .3, wide + px, min(e.x, e.y)), .9, clamp(px * 9. - .25, 0., 1.)), worn = texture(uNoise, p.xz * .12).r, fine = texture(uNoise, p.xz * .7, .6).b;
+    if (vMat == 14) { float g = texture(uNoise, vec2(p.x * .22 + id * 7., p.z * 1.7)).b; c *= (.68 + id * .34) * (.66 + g * .68); shine = .22 * gap; }
+    else if (vMat == 15) { c *= mix(.8, 1.04, mod(floor(q.x) + floor(q.y), 2.)) * (.94 + id * .08); shine = .5 * gap; }
+    else { c *= (.66 + id * .42) * (.6 + fine * .5 + worn * .4); n = bump(n, p, worn * .12 + gap * .02, 1.); }
+    c *= mix(.34, 1., gap) * (.82 + worn * .34); float foot = feet(p); ao = foot; c *= mix(foot, 1., .45);
+  }
+  else if (vMat == 17) { c *= 0.; glow = mix(uHorizon, uZenith, vUv.y * .35) * 1.7; }
+  else if (vMat == 19) { float g = texture(uNoise, vUv * 1.3 + vCol.rg).b; c *= .78 + g * .44; thin = .3; if (p.y < .12) ao = feet(p); }
+  else if (vMat == 20) { c *= mix(.9, 1.02, smoothstep(.46, .5, abs(fract(vUv.x * 2.2) - .5) * 2.)) * (.9 + texture(uNoise, p.xy * .3 + p.z * .2).r * .2); ao = mix(.72, 1., smoothstep(0., .8, p.y)); }
+  else if (vMat == 21) { glow = mix(vec3(2.1, .34, .04), vec3(3.6, 2., .62), smoothstep(.25, 1., flame * (1.35 - vUv.y * .8))); c = vec3(0); }
+  if (vMat == 0) thin = .25;
+  float sun = shade(p, n, 10, .0021) * clouds(p);
+  vec3 o = lit(c, n, p, sun, ao, thin) + glow;
+  if (shine > 0.) { vec3 h = normalize(uSun + normalize(uEye - p)); o += uSunC * sun * pow(max(dot(n, h), 0.), 60.) * shine; }
+  outC = vec4(fogged(o, p), alpha);
+}`.replace('uGround2()', 'vec3(.105, .15, .035)'),
+  },
+  ground: {
+    vs: `
+layout(location=0) in vec3 aPos; layout(location=1) in vec3 aNrm;
+uniform bool uCasting; out vec3 vPos, vNrm;
+void main() { vPos = aPos; vNrm = aNrm; gl_Position = (uCasting ? uSunVP : uVP) * vec4(aPos, 1); }`,
+    fs: `
+in vec3 vPos, vNrm; uniform bool uCasting; layout(location=0) out vec4 outC;
+${GROUND_TEX}
+void main() {
+  if (uCasting) return;
+  vec3 p = vPos, n = normalize(vNrm); vec4 g = groundAt(p.xz);
+  vec4 a = texture(uNoise, p.xz * .13), b = texture(uNoise, p.xz * .47), d = texture(uNoise, p.xz * .83, .6);
+  float stone = (1. - smoothstep(.12, .24, texture(uNoise, p.xz * .19).g + (d.b - .5) * .12)) * smoothstep(.5, .62, b.r), crumb = d.b * .5 + d.r * .5;
+  // meadow floor: thatch between the blades
+  vec3 grass = mix(uGrassA, uGrassB, smoothstep(.3, .7, a.r * .6 + b.r * .4)) * (.28 + crumb * .42);
+  grass = mix(grass, uDirtC * .62, smoothstep(.56, .72, b.r) * .35);
+  // trodden earth with cracks, crumbs and small stones
+  float h = crumb * .003 + a.r * .16 + b.r * .05 + stone * .016 - (1. - smoothstep(.0, .12, b.a)) * .012 * smoothstep(.45, .6, a.b);
+  vec3 dirt = uDirtC * (.5 + crumb * .55 + a.r * .42); dirt = mix(dirt, uDirtC * vec3(1.25, 1.2, 1.12) * (.8 + d.b * .5), stone * .65);
+  dirt *= 1. - .35 * (1. - smoothstep(0., .1, b.a)) * smoothstep(.45, .6, a.b);
+  vec3 rock = uRockC * (.45 + b.r * .5 + crumb * .4) * (.55 + .45 * smoothstep(0., .12, a.a));
+  float worn = smoothstep(.36, .62, g.r + (b.r - .5) * .5 + (d.b - .5) * .25), bare = smoothstep(.35, .6, g.b + (b.r - .5) * .4);
+  vec3 c = mix(mix(grass, dirt, worn), rock, bare);
+  float wet = smoothstep(.12, .5, g.g); c = mix(c, uDirtC * vec3(.5, .52, .46) * (.5 + crumb * .5), wet * .9);
+  n = bump(n, p, mix(crumb * .003 + a.r * .16 + b.r * .05, h, max(worn, bare)), 1.1);
+  float foot = feet(p), sun = shade(p, n, 14, .0023) * clouds(p);
+  outC = vec4(fogged(lit(c, n, p, sun * mix(foot, 1., .35), foot * mix(.72, 1., max(worn, bare)), 0.), p), 1);
+}`,
+  },
+  grass: {
+    vs: `
+layout(location=0) in vec4 iPos; layout(location=1) in vec4 iLook; // x y z height; yaw, lean, hue, width
+out vec3 vPos, vNrm; out vec3 vTint; // along the blade, hue, tallness
+void main() {
+  int id = gl_VertexID; float t = id == 6 ? 1. : float(id / 2) / 3., side = id == 6 ? 0. : float(id & 1) * 2. - 1.;
+  float far = length(iPos.xyz - uEye), c = cos(iLook.x), s = sin(iLook.x);
+  float w = iLook.w * (1. - t * t * .75) * (1. + max(0., far - 10.) * .045);
+  vec3 across = vec3(c, 0, s), front = vec3(-s, 0, c);
+  vec3 p = iPos.xyz; float h = iPos.w, b = t * t;
+  vec2 push = vec2(0);
+  for (int i = 0; i < uBlobN; i++) { vec2 d = p.xz - uBlobs[i].xy; float r = uBlobs[i].z * .95, k = max(0., 1. - length(d) / r); push += normalize(d + .001) * k; h *= 1. - .45 * k; }
+  vec3 bend = front * iLook.y * h + windAt(p.xz) * h * .3 + vec3(push.x, 0, push.y) * .28;
+  p += vec3(0, h * t, 0) + bend * b - vec3(0, dot(bend, bend) * .35 * b / max(h, .05), 0) + across * side * w;
+  vNrm = normalize(front * (.45 - iLook.y * .2) + across * side * .35 + vec3(0, .95, 0));
+  vPos = p; vTint = vec3(t, iLook.z, smoothstep(.34, .6, iPos.w));
+  gl_Position = uVP * vec4(p, 1);
+}`,
+    fs: `
+in vec3 vPos, vNrm, vTint; layout(location=0) out vec4 outC;
+uniform vec3 uGrassA, uGrassB, uGrassDry;
+void main() {
+  float t = vTint.x, hue = vTint.y;
+  float patch_ = noise(vPos.xz * .045).r;
+  vec3 c = mix(uGrassA, uGrassB, clamp(hue * .7 + (patch_ - .4) * 1.5, 0., 1.));
+  c = mix(c, uGrassDry, smoothstep(.72, 1., hue) * .6 * t + smoothstep(.55, .7, patch_) * .18);
+  c = mix(c, c * vec3(.66, .92, .8), vTint.z * .55);
+  c *= .42 + 1.02 * t;
+  vec3 n = normalize(gl_FrontFacing ? vNrm : vNrm * vec3(-.4, 1, -.4));
+  float foot = feet(vPos), sun = shade(vPos, vec3(0, 1, 0), 5, .0021) * clouds(vPos), ao = mix(.34, 1., t) * foot;
+  vec3 o = lit(c, n, vPos, sun * mix(.45, 1., t) * mix(foot, 1., .3), ao, .85 * t);
+  o += uSunC * sun * pow(max(dot(n, normalize(uSun + normalize(uEye - vPos))), 0.), 22.) * .05 * t;
+  outC = vec4(fogged(o, vPos), 1);
+}`,
+  },
+  water: {
+    vs: `layout(location=0) in vec3 aPos; out vec3 vPos; void main() { vPos = aPos; gl_Position = uVP * vec4(aPos, 1); }`,
+    fs: `
+in vec3 vPos; layout(location=0) out vec4 outC; uniform vec3 uWaterC;
+${GROUND_TEX}
+void main() {
+  vec3 p = vPos; float deep = groundAt(p.xz).g;
+  vec2 q = p.xz * .16, r = p.xz * .41; float t = uTime * .018;
+  vec3 a = texture(uNoise, q + vec2(t, t * .6)).rgb, b = texture(uNoise, r - vec2(t * 1.3, -t)).rgb;
+  float h = a.r * .6 + b.r * .3 + texture(uNoise, r * 1.9 + t * 2., 1.).r * .12;
+  vec3 n = bump(vec3(0, 1, 0), p, h, .3), v = normalize(uEye - p), m = reflect(-v, n);
+  float fres = .04 + .96 * pow(1. - max(dot(n, v), 0.), 4.), sun = shade(p, vec3(0, 1, 0), 8, .003) * clouds(p);
+  vec3 sky = mix(uFogC, uSkyC * 1.35, smoothstep(0., .6, m.y)) * (.65 + .6 * smoothstep(.45, .7, texture(uNoise, p.xz * .03 + m.xz * .12).r));
+  vec3 body = mix(uDirtC * vec3(.45, .62, .5), uWaterC, smoothstep(.3, .85, deep)) * (uSkyC * .75 + uSunC * sun * .4);
+  vec3 o = mix(body, sky * mix(.6, 1., sun), clamp(fres * 1.6 + .12, 0., .85)) + uSunC * sun * pow(max(dot(n, normalize(uSun + v)), 0.), 240.) * 2.4;
+  float edge = deep + (a.b - .5) * .14 + sin(uTime * 1.1 + a.r * 14.) * .018, foam = smoothstep(.3, .36, edge) * (1. - smoothstep(.37, .47, edge));
+  o = mix(o, (uSkyC + uSunC * sun * .5) * .62, foam * .5 * smoothstep(.3, .6, b.g));
+  outC = vec4(fogged(o * mix(1., feet(p), .5), p), smoothstep(.24, .42, edge) * .96);
+}`,
+  },
+  // Pixel-art people and Runekin: upright cards given by their four world corners
+  sprite: {
+    vs: `
+uniform vec3 uCorner[4]; uniform bool uCasting; uniform vec4 uTurn; // shadow casting: centre x, z and the turn towards the sun
+out vec2 vUv; out vec3 vPos;
+void main() {
+  int i = gl_VertexID; vec2 k = vec2(i & 1, i >> 1); vUv = vec2(k.x, 1. - k.y);
+  vec3 p = uCorner[i];
+  if (uCasting) { float d = p.x - uTurn.x; p.x = uTurn.x + d * uTurn.z; p.z = uTurn.y - d * uTurn.w; }
+  vPos = p; gl_Position = (uCasting ? uSunVP : uVP) * vec4(p, 1);
+}`,
+    fs: `
+in vec2 vUv; in vec3 vPos; layout(location=0) out vec4 outC;
+uniform sampler2D uTex; uniform bool uCasting; uniform vec4 uLook; // ground height, white flash, fire glow, mirrored
+uniform vec3 uSpriteSun, uSpriteSky; uniform vec2 uRim;
+void main() {
+  if (vPos.y < uLook.x) discard;
+  vec2 uv = uLook.w > .5 ? vec2(1. - vUv.x, vUv.y) : vUv, size = vec2(textureSize(uTex, 0)), q = uv * size;
+  if (uCasting) { if (texture(uTex, uv).a < .5) discard; return; }
+  vec2 seam = floor(q + .5); q = seam + clamp((q - seam) / max(fwidth(q), vec2(.0001)), -.5, .5); // crisp pixels with smooth edges
+  vec4 t = texture(uTex, q / size); if (t.a < .03) discard;
+  vec3 c = pow(t.rgb / t.a, vec3(2.2));
+  float up = vPos.y - uLook.x, open = shade(vPos + uSun * 1.1 + vec3(0, .25, 0), vec3(0, 1, 0), 8, .004) * clouds(vPos);
+  vec3 l = uSpriteSky * mix(.74, 1., smoothstep(0., .55, up)) + uSpriteSun * open * (.86 + .26 * (1. - vUv.y));
+  float rim = 1. - texture(uTex, uv + uRim * (uLook.w > .5 ? vec2(-1, 1) : vec2(1)) / size).a;
+  l += uSpriteSun * open * rim * .75;
+  vec3 lamp = vec3(0);
+  for (int i = 0; i < uLightN; i++) { float k = max(0., 1. - length(uLights[i].xyz - vPos) / uLights[i].w); lamp += uLightC[i] * k * k * .3; }
+  l += lamp * clamp(1.3 - max(l.r, l.g), .12, 1.); // lamps fill the dark, they never bleach a lit face
+  float hi = max(c.r, max(c.g, c.b)), fire = smoothstep(.45, .85, c.r) * smoothstep(.45, .8, 1. - c.b / max(hi, .01)) * uLook.z;
+  l = mix(l, max(l, vec3(1.06)), fire);
+  vec3 o = curveBack(c * l) * mix(vec3(1), uTint, .5);
+  o *= 1. + fire * 1.6;
+  if (uLook.y > 0.) o = mix(o, vec3(2.6) / uExposure, uLook.y);
+  outC = vec4(o, t.a);
+}`,
+  },
+  sky: {
+    vs: `out vec2 vNdc; void main() { vNdc = vec2(gl_VertexID == 1 ? 3. : -1., gl_VertexID == 2 ? 3. : -1.); gl_Position = vec4(vNdc, 1, 1); }`,
+    fs: `
+in vec2 vNdc; layout(location=0) out vec4 outC; uniform mat4 uBack; uniform vec3 uZenith, uHorizon, uCloudC; uniform vec4 uLand; // mountain height, treeline height, cloud cover, stars
+float fbm(vec2 p) { return texture(uNoise, p).r * .62 + texture(uNoise, p * 2.7 + .3).r * .26 + texture(uNoise, p * 7.1 + .7).b * .12; }
+float puff(vec2 p) { return fbm(p) + (1. - texture(uNoise, p * .55 + .2).g) * .18 - .09; }
+void main() {
+  vec4 a = uBack * vec4(vNdc, 1, 1); vec3 d = normalize(a.xyz / a.w - uEye);
+  float y = d.y, az = atan(d.x, -d.z), s = max(dot(d, uSun), 0.);
+  vec3 c = mix(uHorizon, uZenith, pow(clamp(y * 1.75, 0., 1.), .62));
+  c += uFogSun * (pow(s, 5.) * .42 + pow(s, 60.) * .9) * (1. - uNight * .85);
+  c += step(.985, texture(uNoise, vec2(az * 3., y * 3.)).b * texture(uNoise, vec2(az, y) * 9.).g * 1.35) * uLand.w * .8;
+  // heaped clouds seen from the side, lit from the sun's direction
+  vec2 q = vec2(az * .2 + uTime * .0006, y * .43); vec2 toSun = normalize(vec2(atan(uSun.x, -uSun.z) - az, (uSun.y - y) * 1.6) + .0001) * .012;
+  float cover = uLand.z - smoothstep(.05, .75, y) * .1 - smoothstep(.1, .0, y) * .04, dens = puff(q), body = smoothstep(cover, cover + .085, dens);
+  float light = clamp(.62 + (dens - puff(q + toSun)) * 5.5 + (dens - puff(q + toSun * 2.6)) * 2.2, 0., 1.35);
+  vec3 cloud = mix(uCloudC * mix(vec3(.5, .56, .74), vec3(.75, .74, .8), smoothstep(0., .5, y)), uCloudC * 1.22 + uFogSun * .12, light);
+  c = mix(c, mix(cloud, uHorizon, smoothstep(.2, .0, y) * .45), body * smoothstep(.0, .06, y) * .96);
+  // three ranges of mountains, then far woods
+  for (int i = 0; i < 3; i++) {
+    float k = float(i), u = az * (.23 + k * .1) + k * 3.7, ridge = texture(uNoise, vec2(u, .13 + k * .21)).r * .72 + texture(uNoise, vec2(u * 3.1, .4 + k * .1)).r * .21 + texture(uNoise, vec2(u * 11., .7)).b * .055;
+    float top = (ridge - .3) * uLand.x * (1. - k * .23), in_ = smoothstep(0., .0025, top - y);
+    float face = texture(uNoise, vec2(u * 4. + y * 1.4, y * 3.2 + k * .3)).r - texture(uNoise, vec2(u * 4. + y * 1.4 - .012 * sign(uSun.x), y * 3.2 + k * .3 + .006)).r;
+    vec3 m = mix(uHorizon * vec3(.5, .6, .74), uHorizon * vec3(.3, .4, .42), k * .42) * (1. + face * 4.5);
+    m = mix(m, uHorizon, (.4 - k * .11) * (1. - clamp(y / max(top, .01), 0., 1.) * .55)); m += uFogSun * pow(s, 4.) * .16;
+    c = mix(c, m, in_);
+  }
+  float w = texture(uNoise, vec2(az * 2.3, .37)).r * .5 + texture(uNoise, vec2(az * 9., .62)).b * .5, crown = uLand.y * (.6 + .75 * w);
+  c = mix(c, mix(uHorizon * vec3(.2, .3, .24), uHorizon, .3 + .25 * pow(s, 3.)) * (.75 + .5 * texture(uNoise, vec2(az * 6., y * 9.)).b), smoothstep(0., .004, crown - y));
+  outC = vec4(c * uTint * uDim, 1);
+}`,
+  },
+};
+const FULL = `out vec2 vUv; void main() { vec2 p = vec2(gl_VertexID == 1 ? 2. : 0., gl_VertexID == 2 ? 2. : 0.); vUv = p; gl_Position = vec4(p * 2. - 1., 0, 1); }`;
+const POST = `in vec2 vUv; layout(location=0) out vec4 outC; uniform sampler2D uA, uB, uC, uD; uniform vec2 uPx; uniform mat4 uInv;
+vec3 worldAt(vec2 uv, float z) { vec4 p = uInv * vec4(vec3(uv, z) * 2. - 1., 1); return p.xyz / p.w; }
+`;
+Object.assign(programs, {
+  // ambient occlusion from the depth picture; green keeps the distance for the blur
+  ao: { vs: FULL, fs: POST + `
+void main() {
+  float z = texture(uA, vUv).r; if (z >= 1.) { outC = vec4(1, 999, 0, 1); return; }
+  vec3 p = worldAt(vUv, z), px = worldAt(vUv + vec2(uPx.x, 0), texture(uA, vUv + vec2(uPx.x, 0)).r) - p, mx = p - worldAt(vUv - vec2(uPx.x, 0), texture(uA, vUv - vec2(uPx.x, 0)).r);
+  vec3 py = worldAt(vUv + vec2(0, uPx.y), texture(uA, vUv + vec2(0, uPx.y)).r) - p, my = p - worldAt(vUv - vec2(0, uPx.y), texture(uA, vUv - vec2(0, uPx.y)).r);
+  vec3 n = normalize(cross(dot(px, px) < dot(mx, mx) ? px : mx, dot(py, py) < dot(my, my) ? py : my));
+  float far = dot(p - uEye, uFwd), size = .75, turn = ign(gl_FragCoord.xy) * 6.2832, sum = 0.; vec2 r = vec2(uPx.x / uPx.y, 1.) * min(.12, size / far);
+  for (int i = 0; i < 12; i++) {
+    float k = (float(i) + .6) / 12., a = float(i) * 2.39996 + turn; vec2 uv = vUv + vec2(cos(a), sin(a)) * r * k;
+    vec3 d = worldAt(uv, texture(uA, uv).r) - p; float l = dot(d, d);
+    sum += max(0., dot(d, n) - .03) / (l + .04) * smoothstep(size * size * 1.4, 0., l);
+  }
+  outC = vec4(clamp(1. - sum * .3, 0., 1.), far, 0, 1);
+}` },
+  aoBlur: { vs: FULL, fs: POST + `
+void main() { vec2 m = texture(uA, vUv).rg; float s = 0., w = 0.; for (int y = -2; y < 2; y++) for (int x = -2; x < 2; x++) { vec2 t = texture(uA, vUv + (vec2(x, y) + .5) * uPx).rg; float k = max(.001, 1. - abs(t.g - m.g) * 1.6); s += t.r * k; w += k; } outC = vec4(s / w, m.g, 0, 1); }` },
+  // sunlight caught by the air: walk each view ray through the shadow map
+  shafts: { vs: FULL, fs: POST + `uniform vec3 uAir;
+void main() {
+  vec3 p = worldAt(vUv, min(texture(uA, vUv).r, .99999)), d = p - uEye; float len = min(length(d), uAir.y); d = normalize(d);
+  float j = ign(gl_FragCoord.xy), sum = 0.;
+  for (int i = 0; i < 24; i++) { vec3 q = uEye + d * len * (float(i) + j) / 24.; vec3 s = (uSunVP * vec4(q, 1)).xyz * .5 + .5; float in_ = step(max(abs(s.x - .5), abs(s.y - .5)), .5); sum += mix(.55, texture(uShadow, vec3(s.xy, min(s.z, 1.) - .001)), in_) * exp(-max(q.y, 0.) * .13); }
+  float g = dot(d, uSun), phase = .12 + .9 * pow(max(g, 0.), 5.);
+  float lit_ = sum / 24.; if (uAir.z > 0. && texture(uA, vUv).r == 1.) lit_ = 0.; // nothing glows in the dark around a room
+  outC = vec4(vec3(lit_ * lit_ * 1.5 * max(0., len - 7.5) * uAir.x * phase), 1); // squared: darker gaps between the beams; the air close by stays clear
+}` },
+  blur: { vs: FULL, fs: POST + `void main() { vec4 s = texture(uA, vUv) * .227; for (int i = 0; i < 2; i++) { vec2 o = uPx * (i == 0 ? 1.385 : 3.231); s += (texture(uA, vUv + o) + texture(uA, vUv - o)) * (i == 0 ? .316 : .0703); } outC = s; }` },
+  combine: { vs: FULL, fs: POST + `void main() { vec3 c = texture(uA, vUv).rgb; float ao = texture(uB, vUv).r; c *= mix(vec3(.3, .28, .36), vec3(1), pow(ao, 1.35)); c += uFogSun * texture(uC, vUv).r; outC = vec4(min(c, 24.), 1); }` },
+  bright: { vs: FULL, fs: POST + `void main() { vec3 c = vec3(0); for (int i = 0; i < 4; i++) { vec3 s = texture(uA, vUv + (vec2(i & 1, i >> 1) - .5) * uPx).rgb * uExposure; float l = max(s.r, max(s.g, s.b)); c += s * smoothstep(.95, 2.4, l) / (1. + l * .25); } outC = vec4(c * .25, 1); }` },
+  shrink: { vs: FULL, fs: POST + `void main() { vec3 c = vec3(0); for (int i = 0; i < 4; i++) c += texture(uA, vUv + (vec2(i & 1, i >> 1) * 2. - 1.) * uPx * .5).rgb; outC = vec4(c * .25, 1); }` },
+  grow: { vs: FULL, fs: POST + `void main() { vec3 c = texture(uA, vUv).rgb * 4.; for (int i = 0; i < 4; i++) { vec2 o = (vec2(i & 1, i >> 1) * 2. - 1.) * uPx; c += texture(uA, vUv + o).rgb + texture(uA, vUv + vec2(o.x, 0) * (i < 2 ? 1. : 0.) + vec2(0, o.y) * (i < 2 ? 0. : 1.)).rgb; } outC = vec4(c / 12. + texture(uB, vUv).rgb, 1); }` },
+  final: { vs: FULL, fs: POST + `
+uniform vec4 uFocus; // sharp from, sharp to, how fast it blurs, largest blur in pixels
+uniform vec4 uFade, uFlash; uniform vec3 uRain; uniform vec4 uView; // rain, storm, sun heat; game rectangle for the vignette
+float blurAt(float far) { return clamp(max((uFocus.x - far) / (uFocus.x * .55), (far - uFocus.y) * uFocus.z), 0., 1.); }
+float distAt(vec2 uv) { float z = texture(uB, uv).r; return z >= 1. ? 90. : dot(worldAt(uv, z) - uEye, uFwd); }
+void main() {
+  float far = distAt(vUv), coc = blurAt(far); vec3 c = texture(uA, vUv).rgb;
+  float turn = ign(gl_FragCoord.xy) * 6.2832; vec3 sum = c; float w = 1.;
+  for (int i = 0; i < 14; i++) {
+    float r = sqrt((float(i) + .5) / 14.), a = float(i) * 2.39996 + turn; vec2 uv = vUv + vec2(cos(a), sin(a)) * r * uFocus.w * uPx;
+    float d = distAt(uv), k = d < far - .4 ? blurAt(d) : min(coc, blurAt(d)); k = smoothstep(r - .25, r + .1, k);
+    sum += texture(uA, uv).rgb * k; w += k;
+  }
+  c = sum / w * uExposure + texture(uC, vUv).rgb * .075;
+  if (uRain.x > 0.) {
+    for (int i = 0; i < 3; i++) { float k = float(i); vec2 q = vUv * vec2(uPx.y / uPx.x, 1.) * (9. + k * 7.); q.x += q.y * .16; float lane = floor(q.x * 5.), drop = fract(q.y * .5 + uTime * (3.2 + k * .7) + fract(sin(lane * 91.7 + k) * 437.5) * 9.), in_ = step(.82 - uRain.x * .2, fract(sin(lane * 12.9 + k * 7.) * 4375.)); c += vec3(.55, .65, .8) * .16 * in_ * smoothstep(.0, .22, drop) * smoothstep(.3, .22, drop) * smoothstep(.5, .1, abs(fract(q.x * 5.) - .5)); }
+  }
+  c = (c * (2.51 * c + .03)) / (c * (2.43 * c + .59) + .14);
+  c = pow(clamp(c, 0., 1.), vec3(1. / 2.2));
+  float y = dot(c, vec3(.3, .59, .11)); c = mix(vec3(y), c, 1.06);
+  vec2 v = (vUv - uView.xy) / uView.zw; c *= 1. - .26 * smoothstep(.35, 1.1, dot(v, v));
+  c = mix(c, uFlash.rgb, uFlash.a); c = mix(c, uFade.rgb, uFade.a);
+  outC = vec4(c + (ign(gl_FragCoord.xy + 17.) - .5) / 255., 1);
+}` },
+});
+const HEAD = '#version 300 es\nprecision highp float; precision highp int; precision highp sampler2DShadow;\n';
+return Object.fromEntries(Object.entries(programs).map(([name, { vs, fs }]) => [name, { vs: HEAD + COMMON + vs, fs: HEAD + COMMON + LIGHT + fs }]));
+})();
+
+</script>
+<script>
+// The 2.5D view: builds a real landscape from a map's tiles and draws it, lit and shadowed, on a canvas behind the 240x160 game canvas.
+// The game canvas stays on top for text, menus and move effects. One unit is one tile: x = map x, z = map y, y is up.
+const W3D = (() => {
+const W = 240, H = 160, TAU = Math.PI * 2, VERT = 13, CHUNK = 4, RES = 4; // RES: ground samples per tile
+const clamp01 = v => Math.min(1, Math.max(0, v)), mixA = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t), smooth = (a, b, v) => { const t = clamp01((v - a) / (b - a)); return t * t * (3 - 2 * t); };
+const lin = hex => [1, 3, 5].map(i => (parseInt(hex.length < 7 ? hex[(i + 1) / 2].repeat(2) : hex.slice(i, i + 2), 16) / 255) ** 2.2);
+const unit = v => { const l = Math.hypot(...v) || 1; return v.map(a => a / l); };
+const hash = (x, y, s = 0) => { let h = Math.imul(x, 374761393) + Math.imul(y, 668265263) + Math.imul(s, 974634777) | 0; h = Math.imul(h ^ h >>> 13, 1274126177); return ((h ^ h >>> 16) >>> 0) / 4294967295; };
+
+// ---- matrices, column by column ----
+const mul = (a, b) => { const o = new Float32Array(16); for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) { let s = 0; for (let k = 0; k < 4; k++) s += a[k * 4 + r] * b[c * 4 + k]; o[c * 4 + r] = s; } return o; };
+function invert(m) {
+  const a = Array.from({ length: 4 }, (_, r) => [...[0, 1, 2, 3].map(c => m[c * 4 + r]), ...[0, 1, 2, 3].map(c => +(c === r))]);
+  for (let i = 0; i < 4; i++) {
+    let p = i; for (let r = i + 1; r < 4; r++) if (Math.abs(a[r][i]) > Math.abs(a[p][i])) p = r;
+    [a[i], a[p]] = [a[p], a[i]];
+    const d = a[i][i]; a[i] = a[i].map(v => v / d);
+    for (let r = 0; r < 4; r++) if (r !== i) { const k = a[r][i]; a[r] = a[r].map((v, c) => v - k * a[i][c]); }
+  }
+  return new Float32Array([0, 1, 2, 3].flatMap(c => [0, 1, 2, 3].map(r => a[r][c + 4])));
+}
+const lookAt = (eye, fwd) => { const f = unit(fwd), s = unit([-f[2], 0, f[0]]), u = [s[1] * f[2] - s[2] * f[1], s[2] * f[0] - s[0] * f[2], s[0] * f[1] - s[1] * f[0]], d = v => -(v[0] * eye[0] + v[1] * eye[1] + v[2] * eye[2]); return new Float32Array([s[0], u[0], -f[0], 0, s[1], u[1], -f[1], 0, s[2], u[2], -f[2], 0, d(s), d(u), -d(f), 1]); };
+const perspective = (fov, aspect, n, f) => { const t = 1 / Math.tan(fov / 2); return new Float32Array([t / aspect, 0, 0, 0, 0, t, 0, 0, 0, 0, (f + n) / (n - f), -1, 0, 0, 2 * f * n / (n - f), 0]); };
+const apply = (m, p) => { const o = [0, 1, 2, 3].map(r => m[r] * p[0] + m[4 + r] * p[1] + m[8 + r] * p[2] + m[12 + r]); return [o[0] / o[3], o[1] / o[3], o[2] / o[3], o[3]]; };
+
+// ---- how each place looks ----
+const MEADOW = { grassA: '#516b31', grassB: '#84964d', dry: '#c8b45a', dirt: '#857058', rock: '#7d766c', water: '#1d5f6e', tint: [1, 1, 1], fog: [.0125, .05], moss: 1, density: 1 };
+const PLACES = {
+  mistmarsh: { ...MEADOW, grassA: '#3f6436', grassB: '#6c8a48', dirt: '#5d5138', water: '#27453a', tint: [.86, 1, .95], fog: [.034, .13] },
+  cinderpeak: { ...MEADOW, grassA: '#6d5a2a', grassB: '#a1803c', dry: '#c48a44', dirt: '#6f4a38', rock: '#6a5048', tint: [1.1, .92, .82], fog: [.02, .06], moss: .15, density: .55 },
+  cave: { ...MEADOW, rock: '#88828a', dirt: '#6a636e', water: '#1c5f7c', tint: [.95, .93, 1.07], fog: [.034, .02], moss: .25, density: 0, inside: 'cave' },
+  hollow: { ...MEADOW, rock: '#85695f', dirt: '#6f5549', tint: [1.12, .93, .84], fog: [.03, .02], moss: 0, density: 0, inside: 'cave', hot: true },
+  skyreach: { ...MEADOW, grassA: '#4b7a48', grassB: '#86a868', tint: [.96, .99, 1.08], fog: [.016, .03] },
+};
+const ROOM = { ...MEADOW, fog: [0, 0], moss: 0, density: 0, inside: 'room' };
+const placeOf = theme => PLACES[theme] ?? (MAPS[theme]?.rows.some(r => r.includes('W')) ? ROOM : MEADOW);
+
+// Sun, sky and air for an hour of the day
+function daylight(hour, night, dusk, battle) {
+  const t = clamp01((hour - 6) / 12), gold = Math.max(dusk, smooth(8.5, 6, hour) * (1 - night)), day = 1 - night;
+  const sun = battle ? unit([-.6, .38 - .1 * gold, -.7]) : unit([-.74 + t * 1.25, .64 - Math.abs(t - .5) * .36 - .1 * gold, .34]);
+  const warm = mixA([3.35, 2.86, 2.12], [3.5, 1.9, .95], gold), moon = [.2, .29, .5];
+  return {
+    night, gold, sun: night > .5 ? unit([-.45, .75, battle ? -.4 : .35]) : sun, sunC: warm.map((v, i) => v * day * day + moon[i] * night),
+    skyC: mixA(mixA([.56, .72, .98], [.62, .56, .72], gold), [.055, .085, .19], night), groundC: mixA([.25, .25, .15], [.03, .04, .07], night),
+    fogC: mixA(mixA([.56, .7, .86], [.82, .56, .46], gold), [.022, .038, .085], night), fogSun: mixA(mixA([1.15, .93, .62], [1.5, .72, .32], gold), [.05, .08, .16], night),
+    zenith: mixA(mixA([.07, .2, .56], [.13, .16, .42], gold), [.004, .009, .032], night), horizon: mixA(mixA([.5, .69, .93], [.98, .58, .4], gold), [.024, .042, .095], night),
+    cloudC: mixA(mixA([1.02, .98, .98], [1.15, .72, .58], gold), [.05, .07, .13], night),
+    spriteSun: mixA(mixA([.5, .45, .37], [.56, .37, .2], gold), [.05, .07, .13], night), spriteSky: mixA(mixA([.5, .52, .57], [.46, .42, .48], gold), [.2, .25, .42], night),
+  };
+}
+
+// Under a roof: daylight only falls through windows, or a crack in the rock
+function shelter(light, look, battle) {
+  const { night } = light, cave = look.inside === 'cave', day = 1 - night;
+  if (cave) {
+    const a = look.hot ? [1, .52, .34] : [.62, .78, 1], k = battle ? 1.7 : .34;
+    return { ...light, sun: unit(battle ? [-.35, .8, -.45] : [-.4, .8, .35]), sunC: a.map(v => v * k), skyC: look.hot ? [.3, .17, .15] : [.17, .19, .32], groundC: look.hot ? [.26, .1, .05] : [.1, .09, .15],
+      fogC: look.hot ? [.05, .014, .008] : [.012, .015, .032], fogSun: a.map(v => v * .9), spriteSun: a.map(v => v * (battle ? .34 : .12)), spriteSky: look.hot ? [.6, .5, .47] : [.47, .48, .57] };
+  }
+  const warm = mixA([4.6, 3.9, 2.9], [4.8, 2.6, 1.3], light.gold).map((v, i) => v * day * day + [.3, .42, .75][i] * night);
+  return { ...light, sun: battle ? unit([-.35, .44, -.83]) : unit([-.42, .62, -.66]), sunC: warm, skyC: mixA([.6, .57, .55], [.2, .19, .27], night), groundC: mixA([.4, .32, .25], [.13, .09, .07], night),
+    fogC: [.010, .008, .012], fogSun: warm.map(v => v * .26), spriteSun: mixA([.3, .26, .18], [.05, .06, .1], night), spriteSky: mixA([.8, .76, .72], [.5, .48, .56], night) };
+}
+
+// ---- WebGL plumbing ----
+let gl, out, programs, quad, textures, models = {}, targets = null, shadow, failed = false, scale = 1, slow = 0, lastT = 0, shadowSize = 2048;
+const pictures = new WeakMap();
+function program({ vs, fs }, name) {
+  const p = gl.createProgram();
+  for (const [type, text] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) {
+    const s = gl.createShader(type); gl.shaderSource(s, text); gl.compileShader(s); gl.attachShader(p, s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(name + ': ' + gl.getShaderInfoLog(s));
+  }
+  gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(name + ': ' + gl.getProgramInfoLog(p));
+  const at = {};
+  for (let i = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS) - 1; i >= 0; i--) { const u = gl.getActiveUniform(p, i); at[u.name.replace('[0]', '')] = { type: u.type, place: gl.getUniformLocation(p, u.name) }; }
+  return { p, at };
+}
+const SET = { 5126: 'uniform1fv', 35664: 'uniform2fv', 35665: 'uniform3fv', 35666: 'uniform4fv', 5124: 'uniform1iv', 35670: 'uniform1iv' };
+function use(name, values) { // sets every uniform the program has from the given sets; textures take the next free unit
+  const { p, at } = programs[name]; gl.useProgram(p);
+  let n = 0;
+  for (const key in at) {
+    const { type, place } = at[key], v = values[key];
+    if (type === gl.SAMPLER_2D || type === gl.SAMPLER_2D_SHADOW) { gl.activeTexture(gl.TEXTURE0 + n); gl.bindTexture(gl.TEXTURE_2D, v); gl.uniform1i(place, n++); }
+    else if (v == null) throw new Error(`${name} needs ${key}`);
+    else if (type === gl.FLOAT_MAT4) gl.uniformMatrix4fv(place, false, v);
+    else gl[SET[type]](place, typeof v === 'number' || typeof v === 'boolean' ? [+v] : v);
+  }
+}
+function texture(w, h, [inside, format, type], data = null, { filter = gl.LINEAR, wrap = gl.CLAMP_TO_EDGE, mips = false } = {}) {
+  const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
+  if (data && !ArrayBuffer.isView(data)) gl.texImage2D(gl.TEXTURE_2D, 0, inside, format, type, data); else gl.texImage2D(gl.TEXTURE_2D, 0, inside, w, h, 0, format, type, data);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, mips ? gl.LINEAR_MIPMAP_LINEAR : filter);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, wrap); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, wrap);
+  if (mips) { gl.generateMipmap(gl.TEXTURE_2D); const a = gl.getExtension('EXT_texture_filter_anisotropic'); if (a) gl.texParameterf(gl.TEXTURE_2D, a.TEXTURE_MAX_ANISOTROPY_EXT, 8); }
+  return t;
+}
+const frameBuffer = (color, depth) => {
+  const f = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, f);
+  if (color) gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, color, 0);
+  if (depth) gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, depth, 0);
+  return f;
+};
+function buffer(data, usage = gl.STATIC_DRAW) { const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, data, usage); return b; }
+const attribute = (i, size, stride, offset, divisor = 0) => { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, size, gl.FLOAT, false, stride * 4, offset * 4); gl.vertexAttribDivisor(i, divisor); };
+
+function start(canvas) {
+  out = document.createElement('canvas');
+  out.id = 'world'; out.setAttribute('aria-hidden', 'true');
+  out.style.cssText = 'position:fixed;inset:0;width:100vw;height:100vh;z-index:-2;display:none;cursor:auto';
+  gl = out.getContext('webgl2', { alpha: false, antialias: false, depth: false, stencil: false, powerPreference: 'high-performance', failIfMajorPerformanceCaveat: true });
+  if (!gl) throw new Error('no fast WebGL2');
+  const info = gl.getExtension('WEBGL_debug_renderer_info'), card = gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER);
+  if (/swiftshader|llvmpipe|basic render/i.test(card)) throw new Error('no graphics card');
+  if (!gl.getExtension('EXT_color_buffer_float') || !gl.getExtension('OES_texture_float_linear') && !gl.getExtension('OES_texture_half_float_linear')) throw new Error('no float pictures');
+  document.body.prepend(out);
+  out.addEventListener('webglcontextlost', () => { failed = true; hide(); });
+  programs = Object.fromEntries(Object.entries(W3D_SHADERS).map(([name, code]) => [name, program(code, name)]));
+  quad = gl.createVertexArray();
+  const rgba = [gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE], noise = NATURE.noiseMap();
+  textures = { noise: texture(noise.size, noise.size, rgba, noise.data, { wrap: gl.REPEAT, mips: true }), leaves: texture(0, 0, rgba, NATURE.leafAtlas(), { mips: true }) };
+  shadow = { tex: texture(shadowSize, shadowSize, [gl.DEPTH_COMPONENT24, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT]) };
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_COMPARE_MODE, gl.COMPARE_REF_TO_TEXTURE);
+  shadow.frame = frameBuffer(null, shadow.tex); gl.drawBuffers([gl.NONE]); gl.readBuffer(gl.NONE);
+}
+function resize(w, h) { // all the pictures a frame passes through, rebuilt when the window or the quality changes
+  if (targets?.w === w && targets.h === h) return;
+  if (targets) { for (const t of targets.all) { gl.deleteTexture(t.tex); gl.deleteFramebuffer(t.frame); } gl.deleteRenderbuffer(targets.color); gl.deleteRenderbuffer(targets.depth); gl.deleteFramebuffer(targets.many); gl.deleteTexture(targets.z); gl.deleteFramebuffer(targets.zFrame); }
+  const hdr = [gl.RGBA16F, gl.RGBA, gl.HALF_FLOAT], all = [], make = (cut, kind = hdr) => { const a = Math.max(1, Math.ceil(w / cut)), b = Math.max(1, Math.ceil(h / cut)), tex = texture(a, b, kind), t = { w: a, h: b, tex, frame: frameBuffer(tex) }; all.push(t); return t; };
+  const store = kind => { const r = gl.createRenderbuffer(); gl.bindRenderbuffer(gl.RENDERBUFFER, r); gl.renderbufferStorageMultisample(gl.RENDERBUFFER, Math.min(4, gl.getParameter(gl.MAX_SAMPLES)), kind, w, h); return r; };
+  const color = store(gl.RGBA16F), depth = store(gl.DEPTH_COMPONENT24), many = gl.createFramebuffer();
+  gl.bindFramebuffer(gl.FRAMEBUFFER, many);
+  gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, color); gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, depth);
+  if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) throw new Error('picture buffers');
+  const z = texture(w, h, [gl.DEPTH_COMPONENT24, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT], null, { filter: gl.NEAREST });
+  targets = { w, h, all, color, depth, many, z, zFrame: frameBuffer(null, z), scene: make(1), lit: make(1), ao: make(2), aoSoft: make(2), shafts: make(4), shaftsB: make(4), glow: [2, 4, 8, 16, 32].map(c => make(c)), up: [2, 4, 8, 16].map(c => make(c)) };
+}
+
+// ---- the shapes, made once when first needed ----
+const MAKE = {
+  oak0: () => NATURE.broadleaf(1), oak1: () => NATURE.broadleaf(2, 1.15), oak2: () => NATURE.broadleaf(3, .9), pine0: () => NATURE.conifer(1, 4.4), pine1: () => NATURE.conifer(2, 5.2), pine2: () => NATURE.conifer(3, 3.7),
+  bush0: () => NATURE.bush(1), bush1: () => NATURE.bush(2, true), fern0: () => NATURE.fern(1), fern1: () => NATURE.fern(2), weeds0: () => NATURE.weeds(1), weeds1: () => NATURE.weeds(2), flower0: () => NATURE.flower(1), flower1: () => NATURE.flower(2),
+  reeds0: () => NATURE.reeds(1), reeds1: () => NATURE.reeds(2), lily0: () => NATURE.lily(1), lily1: () => NATURE.lily(2), rock0: () => NATURE.rock(1), rock1: () => NATURE.rock(2), rock2: () => NATURE.rock(3), pebbles0: () => NATURE.pebbles(1), pebbles1: () => NATURE.pebbles(2),
+  cliff0: () => NATURE.cliff(1), cliff1: () => NATURE.cliff(2), cliff2: () => NATURE.cliff(3), crag: () => NATURE.cliff(4, 2), cave: () => NATURE.cave(), arch: () => NATURE.arch(1), wall0: () => NATURE.wall(1), wall1: () => NATURE.wall(2, 3, 2.2), column0: () => NATURE.column(1), column1: () => NATURE.column(2),
+  spikes0: () => ROOMS.spikes(1), spikes1: () => ROOMS.spikes(2),
+  roof() { // the crack in the roof of a battle cave: a dark sheet with a ragged hole
+    const m = mesh(), n = 18, at = (i, k) => { const a = -i / n * TAU, r = k ? 46 : 5.2 + hash(i % n, 4) * 2.6; return [-3.6 + Math.cos(a) * r * 1.25, 12, -11 + Math.sin(a) * r]; };
+    for (let i = 0; i < n; i++) m.quad(at(i, 0), at(i, 1), at(i + 1, 1), at(i + 1, 0), { mat: MAT.SHADE });
+    return m;
+  },
+};
+function model(name) {
+  if (models[name]) return models[name];
+  const [kind, ...rest] = name.split(' '), more = rest.join(' '); // 'table [2,1]': a shape and what it is made with
+  const data = new Float32Array((kind === 'house' ? NATURE.house(JSON.parse(more)) : kind === 'room' ? ROOMS.shell(more) : kind === 'hall' ? ROOMS.hall(more) : MAKE[kind] ? MAKE[kind]() : PROPS[kind](...more ? JSON.parse(more) : [])).data), vao = gl.createVertexArray();
+  gl.bindVertexArray(vao); buffer(data);
+  attribute(0, 3, VERT, 0); attribute(1, 3, VERT, 3); attribute(2, 3, VERT, 6); attribute(3, 4, VERT, 9);
+  const copies = buffer(new Float32Array(8), gl.DYNAMIC_DRAW); attribute(4, 4, 8, 0, 1); attribute(5, 4, 8, 4, 1);
+  let wide = 0, tall = 0; for (let i = 0; i < data.length; i += VERT) { wide = Math.max(wide, Math.hypot(data[i], data[i + 2])); tall = Math.max(tall, data[i + 1]); }
+  gl.bindVertexArray(null);
+  return models[name] = { vao, copies, count: data.length / VERT, wide, tall };
+}
+
+// ---- from tiles to a landscape ----
+// spec: { w, h, left, right, top, bottom (borders around the map), char(x, y), place, extra(put, height) }
+function buildLevel(spec) {
+  const { w, h, left, right, top, bottom, char, look, rise = 0 } = spec, x0 = -left, z0 = -top, wide = w + left + right, deep = h + top + bottom, gw = wide * RES + 1, gh = deep * RES + 1;
+  // bare earth, water, rock floor and tall grass, softened so edges run naturally between tiles
+  const soft = 'pDC'.split(''), KIND = c => [soft.includes(c) ? 1 : 0, '~iR'.includes(c) ? 1 : 0, (look.inside ? !'~iR'.includes(c) : '#_c'.includes(c)) ? 1 : 0, c === 'w' ? 1 : 0];
+  let g = new Float32Array(gw * gh * 4);
+  for (let j = 0; j < gh; j++) for (let i = 0; i < gw; i++) g.set(KIND(char(Math.floor(x0 + (i + .01) / RES), Math.floor(z0 + (j + .01) / RES))), (j * gw + i) * 4);
+  for (let round = 0; round < 2; round++) for (const [a, b] of [[4, 0], [0, gw * 4]]) {
+    const s = new Float32Array(g.length), d = a || b, n = a ? 1 : 0;
+    for (let j = 0; j < gh; j++) for (let i = 0; i < gw; i++) { const at = (j * gw + i) * 4, lo = n ? i > 0 : j > 0, hi = n ? i < gw - 1 : j < gh - 1; for (let k = 0; k < 4; k++) s[at + k] = (g[at + k] * 2 + g[at + k - (lo ? d : 0)] + g[at + k + (hi ? d : 0)]) / 4; }
+    g = s;
+  }
+  const weight = (x, z, k) => { const u = Math.min(gw - 1.001, Math.max(0, (x - x0) * RES)), v = Math.min(gh - 1.001, Math.max(0, (z - z0) * RES)), i = u | 0, j = v | 0, a = u - i, b = v - j, at = (j * gw + i) * 4 + k; return (g[at] * (1 - a) + g[at + 4] * a) * (1 - b) + (g[at + gw * 4] * (1 - a) + g[at + gw * 4 + 4] * a) * b; };
+  const outside = (x, z) => Math.max(0, -x - 1, x - w - 1, -z - 1);
+  const raw = (x, z) => (noise3(x * .21, 3, z * .21) - .5) * .34 + (noise3(x * .8, 7, z * .8) - .5) * .07 - weight(x, z, 0) * .05 - smooth(.12, .8, weight(x, z, 1)) * .62 + smooth(0, 16, outside(x, z)) * rise * (.5 + noise3(x * .16, 5, z * .16));
+  const heights = new Float32Array(gw * gh); for (let j = 0; j < gh; j++) for (let i = 0; i < gw; i++) heights[j * gw + i] = raw(x0 + i / RES, z0 + j / RES);
+  const height = (x, z) => { const u = Math.min(gw - 1.001, Math.max(0, (x - x0) * RES)), v = Math.min(gh - 1.001, Math.max(0, (z - z0) * RES)), i = u | 0, j = v | 0, a = u - i, b = v - j, at = j * gw + i; return (heights[at] * (1 - a) + heights[at + 1] * a) * (1 - b) + (heights[at + gw] * (1 - a) + heights[at + gw + 1] * a) * b; };
+
+  const level = { look, height, weight, w, h, area: [x0, z0, (gw) / RES, (gh) / RES], copies: {}, lamps: [], buffers: [] };
+  level.ground = texture(gw, gh, [gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE], Uint8Array.from(g, v => Math.round(v * 255)));
+  { // ground mesh, two points a tile, kept in strips so far away strips can be skipped
+    const S = 2, nx = wide * S, nz = deep * S, data = new Float32Array((nx + 1) * (nz + 1) * 6), index = new Uint32Array(nx * nz * 6);
+    let k = 0;
+    for (let j = 0; j <= nz; j++) for (let i = 0; i <= nx; i++) { const x = x0 + i / S, z = z0 + j / S, e = .3, n = unit([height(x - e, z) - height(x + e, z), 2 * e, height(x, z - e) - height(x, z + e)]); data.set([x, height(x, z), z, ...n], k); k += 6; }
+    k = 0;
+    for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) { const a = j * (nx + 1) + i, b = a + nx + 1; index.set([a, b, a + 1, a + 1, b, b + 1], k); k += 6; }
+    const vao = gl.createVertexArray(); gl.bindVertexArray(vao); level.buffers.push(buffer(data)); attribute(0, 3, 6, 0); attribute(1, 3, 6, 3);
+    const ib = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, index, gl.STATIC_DRAW); level.buffers.push(ib);
+    gl.bindVertexArray(null); level.floor = { vao, count: index.length };
+  }
+  { // water: one flat square for every wet tile and its neighbours
+    const p = [], y = -.2; for (let z = -top; z < h + bottom; z++) for (let x = -left; x < w + right; x++) if ([0, .5, 1].some(a => [0, .5, 1].some(b => weight(x + a, z + b, 1) > .02))) p.push(x, y, z, x, y, z + 1, x + 1, y, z, x + 1, y, z, x, y, z + 1, x + 1, y, z + 1);
+    if (p.length) { const vao = gl.createVertexArray(); gl.bindVertexArray(vao); level.buffers.push(buffer(new Float32Array(p))); attribute(0, 3, 3, 0); gl.bindVertexArray(null); level.water = { vao, count: p.length / 3 }; }
+  }
+  // copies of the shapes
+  const put = (name, x, z, { size = 1, turn = 0, hue = .5, tall = 1, sink = 0, y, seed = hash(x * 64 | 0, z * 64 | 0, 9) } = {}) => (level.copies[name] ??= []).push(x, (y ?? height(x, z)) - sink, z, size, turn, hue, tall, seed);
+  const same = (x, z, c) => char(x, z) === c;
+  const plant = (x, z, r, big = 1) => { // a tree, with woods mostly of one kind in each patch
+    const pine = noise3(x * .13, 2, z * .13) + r(3) * .5 > .78, name = (pine ? 'pine' : 'oak') + (r(4) * 3 | 0);
+    put(name, x, z, { size: (.86 + r(5) * .4) * big, turn: r(6) * TAU, hue: r(7), tall: .92 + r(8) * .2, sink: .05 });
+  };
+  const tile = { // what stands on each kind of tile
+    T(x, z, r) { plant(x + .5 + (r(1) - .5) * .5, z + .5 + (r(2) - .5) * .5, r); if (r(10) < .4) put('fern' + (r(11) * 2 | 0), x + r(12), z + r(13), { size: .9 + r(14) * .5, turn: r(15) * TAU, hue: r(16) }); if (r(17) < .16) put('bush0', x + r(18), z + r(19), { size: .9 + r(20) * .5, turn: r(21) * TAU, hue: r(22) }); },
+    '#'(x, z, r) { const inner = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, 1]].every(([a, b]) => '#C'.includes(char(x + a, z + b))); const d = [1, 2, 3, 4, 5, 6].find(d => char(x, z - d) !== '#' || d < 4 && (char(x - 1, z - d) !== '#' || char(x + 1, z - d) !== '#')), plain = inner || look.inside && [-1, 0, 1].every(a => char(x + a, z + 1) === '#'), tall = !look.inside ? inner ? 1.35 : 1 : d ? [.26, .32, .44, .62, .82, 1.05][d - 1] : 1.35; /* in a cave, rock in front of a floor stays low so it never hides the path */ put(plain ? 'crag' : 'cliff' + (r(1) * 3 | 0), x + .5, z + .5, { size: inner ? 1.2 : 1.05, tall: tall * (.85 + r(2) * .4), turn: r(3) * TAU }); if (!inner && !look.inside && r(4) < .3) put('bush0', x + r(5), z + 1, { size: .8, turn: r(6) * TAU, hue: r(7) }); },
+    C(x, z) { put('cave', x + .5, z + .62); },
+    b: (x, z, r) => put('bush' + (r(1) * 2 | 0), x + .5, z + .5, { size: 1 + r(2) * .3, turn: r(3) * TAU, hue: r(4) }),
+    g(x, z, r) { for (let i = 0; i < 3; i++) put('fern' + (r(i) * 2 | 0), x + .2 + r(i + 4) * .6, z + .2 + r(i + 8) * .6, { size: .65 + r(i + 12) * .5, turn: r(i + 16) * TAU, hue: r(i + 20) }); if (r(30) < .6) put('flower0', x + r(31), z + r(32), { size: 1.2, turn: r(33) * TAU, hue: r(34) }); },
+    ','(x, z, r) { const hue = r(40); for (let i = 0; i < 7; i++) put('flower' + (i & 1), x + r(i), z + r(i + 8), { size: 1 + r(i + 16) * .5, turn: r(i + 24) * TAU, hue: r(50 + i) < .7 ? hue : r(60 + i) }); },
+    m(x, z, r) { put('mushrooms', x + .5, z + .5, { turn: r(1) * TAU }); if (look.inside) level.lamps.push([x + .5, .5, z + .6, 2.4, [.3, .95, .5], true]); },
+    e(x, z) { level.lamps.push([x + .5, 1.3, z + .6, 5, [1.5, 1.6, 1.75], true]); },
+    o: (x, z, r) => put('rock' + (r(1) * 3 | 0), x + .5, z + .5, { size: 1.05 + r(2) * .2, turn: r(3) * TAU }),
+    y(x, z, r) { put('rune', x + .5, z + .5, { turn: (r(1) - .5) * .5, size: .95 + r(2) * .15 }); if (look.inside) level.lamps.push([x + .5, .8, z + .9, 2.6, [.2, .8, .85], true]); },
+    c(x, z, r) { put('crystal', x + .5, z + .5, { turn: r(1) * TAU }); level.lamps.push([x + .5, .8, z + .5, 3.4, [.25, .75, 1.05], true]); },
+    L(x, z) { put('lamp', x + .5, z + .5); level.lamps.push([x + .5, 1.8, z + .62, 6, [2.6, 1.55, .62], false]); },
+    S: (x, z) => put('sign', x + .5, z + .5), n: (x, z) => put('bench', x + .5, z + .5), F: (x, z) => put('fence', x + .5, z + .5),
+    k: (x, z, r) => put(r(1) < .5 ? 'barrels' : r(1) < .75 ? 'crate' : 'barrel', x + .5, z + .5, { turn: (r(2) - .5) * .7 }),
+    l: (x, z, r) => put(same(x - 1, z, 'l') || same(x + 1, z, 'l') || r(1) < .5 ? 'log' : 'stump', x + .5, z + .5, { turn: (r(2) - .5) * .3 }),
+    R: (x, z, r) => put('reeds' + (r(1) * 2 | 0), x + .5, z + .5, { turn: r(2) * TAU, y: -.2, hue: r(3) }), i: (x, z, r) => put('lily' + (r(1) * 2 | 0), x + .5, z + .5, { turn: r(2) * TAU, y: -.19 }),
+  };
+  for (let z = -top; z < h + bottom; z++) for (let x = -left; x < w + right; x++) {
+    const c = char(x, z), r = n => hash(x, z, n + 100), inMap = x >= 0 && z >= 0 && x < w && z < h;
+    if (tile[c] && (inMap || c !== 'T' || r(90) < .62)) tile[c](x, z, r);
+    if ('.,wg'.includes(c)) {
+      const wild = noise3(x * .3, 11, z * .3);
+      if (r(70) < .22) put('weeds' + (r(71) * 2 | 0), x + r(72), z + r(73), { size: .6 + r(74) * .5, turn: r(75) * TAU, hue: r(76) });
+      if (wild > .6 && r(77) < .5) put('flower' + (r(78) * 2 | 0), x + r(79), z + r(80), { size: .9 + r(81) * .5, turn: r(82) * TAU, hue: noise3(x * .2, 13, z * .2) });
+      if (r(83) < .07) put('pebbles' + (r(84) * 2 | 0), x + .5, z + .5, { turn: r(85) * TAU });
+      if (c === '.' && r(86) < .035) put('rock' + (r(87) * 3 | 0), x + .5, z + .12, { size: .26 + r(88) * .2, turn: r(89) * TAU });
+    } else if ('p_'.includes(c) && r(70) < .3) put('pebbles' + (r(71) * 2 | 0), x + r(72), z + r(73), { size: .6, turn: r(74) * TAU });
+  }
+  spec.extra?.(put, level);
+  for (const k in level.copies) { level.copies[k] = new Float32Array(level.copies[k]); model(k); }
+  textures.labels = null; // a new house may have added its name
+
+  // grass: blades in chunks of 4x4 tiles, in random order, so a distant chunk can draw just the first part of its blades
+  const blades = [], chunks = [], per = Math.round(CHUNK * CHUNK * 175 * look.density * (spec.lush ?? 1));
+  let seed = 12345; const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647;
+  for (let cz = -top; cz < h + bottom; cz += CHUNK) for (let cx = -left; cx < w + right; cx += CHUNK) {
+    const from = blades.length / 8, far = Math.max(outside(cx + 2, cz + 2) - 1, 0), n = per * (far > 10 ? .2 : far > 3 ? .45 : 1);
+    for (let i = 0; i < n; i++) {
+      const x = cx + rnd() * CHUNK, z = cz + rnd() * CHUNK, patch = noise3(x * .55, 17, z * .55), c = char(Math.floor(x), Math.floor(z)), wild = weight(x, z, 3);
+      if (weight(x, z, 0) + (noise3(x * 2.1, 19, z * 2.1) - .5) * .55 > .4 || weight(x, z, 1) > .24 || weight(x, z, 2) > .4 || 'BD'.includes(c)) continue;
+      const tall = wild > .45 + (patch - .5) * .3, shade = c === 'T' ? .8 : 1;
+      if (!tall && rnd() > (.34 + patch * 1.15) * shade) continue;
+      blades.push(x, height(x, z) - .02, z, tall ? .56 + rnd() * .36 : (.1 + rnd() * .13 + Math.max(0, patch - .42) * .5) * (spec.grow ?? 1), rnd() * TAU, .15 + rnd() * .6, rnd(), (tall ? .028 : .019) + rnd() * .011);
+    }
+    const count = blades.length / 8 - from;
+    if (count) chunks.push({ x: cx + CHUNK / 2, z: cz + CHUNK / 2, from, count });
+  }
+  level.grass = { vao: gl.createVertexArray(), chunks, total: blades.length / 8 };
+  gl.bindVertexArray(level.grass.vao); level.grass.buffer = buffer(new Float32Array(blades)); level.buffers.push(level.grass.buffer); gl.bindVertexArray(null);
+  return level;
+}
+function drop(level) { for (const b of level.buffers) gl.deleteBuffer(b); gl.deleteTexture(level.ground); for (const k of ['floor', 'water', 'grass']) if (level[k]) gl.deleteVertexArray(level[k].vao); }
+
+const levels = new Map(); // the last few places, newest last
+function levelFor(key, make) {
+  let l = levels.get(key);
+  if (l) levels.delete(key); else l = make();
+  levels.set(key, l);
+  if (levels.size > 3) { const [old, gone] = levels.entries().next().value; levels.delete(old); drop(gone); }
+  return l;
+}
+function mapLevel(id) {
+  const m = MAPS[id], w = m.rows[0].length, h = m.rows.length;
+  const look = placeOf(id), under = !!look.inside;
+  // beyond the edge the border goes on: woods stay woods, a road runs on for a while
+  const char = (x, z) => { const a = Math.min(w - 1, Math.max(0, x)), b = Math.min(h - 1, Math.max(0, z)), c = m.rows[b][a]; return a === x && b === z ? c : c === 'p' && Math.abs(a - x) + Math.abs(b - z) < 9 ? 'p' : c === '#' || under ? '#' : 'T'; };
+  if (look === ROOM) return roomLevel(id);
+  return buildLevel({ w, h, left: under ? 8 : 18, right: under ? 8 : 18, top: under ? 12 : 24, bottom: under ? 4 : 8, char, look, rise: under ? 0 : 3.2, extra(put, level) {
+    for (const b of m.buildings ?? []) put('house ' + JSON.stringify({ roof: b.roof, label: b.label }), b.x + 2.5, b.y + 2, { y: .02 });
+    for (const f of m.features ?? []) { const s = f.type === 'fountain' ? 1.5 : 1; put(f.type, f.x + s, f.y + s, { y: .02 }); }
+    for (const b of m.buildings ?? []) level.lamps.push([b.x + 2.5, 1.2, b.y + 3.7, 3.6, [1.8, 1, .4], false]);
+  } });
+}
+// A room: the shell and its furniture, no landscape. Neighbouring table, rug and counter tiles become one piece.
+function indoor(look, fill) {
+  const level = { look, height: () => 0, copies: {}, lamps: [], buffers: [], area: [0, 0, 1, 1] };
+  fill((name, x, z, { size = 1, turn = 0, hue = .5, tall = 1, y = 0 } = {}) => (level.copies[name] ??= []).push(x, y, z, size, turn, hue, tall, hash(x * 64 | 0, z * 64 | 0, 9)), level);
+  for (const k in level.copies) { level.copies[k] = new Float32Array(level.copies[k]); model(k); }
+  textures.labels = null;
+  return level;
+}
+function roomLevel(id) {
+  const { rows } = MAPS[id], w = rows[0].length, h = rows.length, style = ROOMS.styleOf(id), warm = style !== 'cool', done = new Set();
+  return Object.assign(indoor(ROOM, (put, level) => {
+    put('room ' + id, 0, 0);
+    const lamp = (...l) => level.lamps.push(l), span = (x, z, c) => { // the whole rectangle of one letter that starts here
+      let a = 1, b = 1; while (rows[z][x + a] === c) a++;
+      while (c !== 'v' && rows[z + b] && [...Array(a).keys()].every(i => rows[z + b][x + i] === c)) b++;
+      for (let j = 0; j < b; j++) for (let i = 0; i < a; i++) done.add((x + i) + ',' + (z + j));
+      return [a, b];
+    };
+    for (let z = 2; z < h; z++) for (let x = 0; x < w; x++) {
+      const c = rows[z][x], n = hash(x, z, 5), X = x + .5, Z = z + .5;
+      if (done.has(x + ',' + z)) continue;
+      if (c === 's') put('shelf ' + JSON.stringify([n * 5 | 0, warm, id === 'shop']), X, Z);
+      else if (c === 'h') { put('pot', X, Z); put(n < .4 ? 'fern0' : n < .7 ? 'fern1' : 'bush0', X, Z, { y: .3, size: n < .7 ? 1.05 : .62, turn: n * 20, hue: n }); }
+      else if (c === 'd') put('bed ' + JSON.stringify([['#c25a58', '#4d7cba', '#5c9a56'][(x + z) % 3]]), X, Z);
+      else if (c === 'x') { put('fireplace', X, Z); lamp(X, .55, Z + .55, 5.2, [2.3, .95, .28], 'fire'); }
+      else if (c === 'q') { put('pool', X, Z); lamp(X, .75, Z + .2, 2.8, [.3, 1.05, 1.25], true); }
+      else if (c === 'o') put('rock' + (n * 3 | 0), X, Z, { size: 1.05 + n * .2, turn: n * 30 });
+      else if (c === 'r') { put('mat', X, Z); lamp(X, 1.4, Z + 1.2, 3.6, [.75, .72, .66], true); }
+      else if ('tuv'.includes(c)) { const [a, b] = span(x, z, c); put(c === 'u' ? `rug [${a},${b}]` : c === 'v' ? `counter [${a}]` : 'table ' + JSON.stringify([a, b, warm, n * 4 | 0]), x + a / 2, c === 'v' ? Z : z + b / 2); }
+    }
+    if (style === 'stone') { // a gym: banners between the pillars, lanterns on them
+      const color = id === 'gym' ? '#8c6d34' : '#a5382a';
+      for (const k of [1, 3, 5]) put(`banner ["${color}"]`, w * k / 6, 2.04, { y: 2.3, size: .78 });
+      for (const k of [1, 2]) { put('sconce', w * k / 3, 2.24, { y: 1.75, size: 1.3 }); lamp(w * k / 3, 1.8, 2.8, 5.6, [1.6, .95, .42], 'fire'); }
+      for (const x of [.1, w - .1]) lamp(x, 1.8, h * .7, 5, [.9, .55, .28], true);
+    } else for (let x = 4.5; x < w; x += 4) { put('sconce', x, 2.02, { y: 2.2 }); lamp(x, 2.05, 2.6, 5.4, warm ? [1.5, .92, .42] : [1.1, 1.15, 1.2], true); }
+  }), { room: { w, h } });
+}
+// Battles under a roof: a stone hall for gyms, a cavern with a crack of light for caves
+const hallLevel = id => indoor(ROOM, (put, level) => {
+  const style = ROOMS.styleOf(id), fire = id === 'forgegym', R = (n, s) => hash(n, s, 78);
+  put('hall ' + style, 0, 0);
+  for (const x of [-7.2, -2.4, 2.4, 7.2]) put(`banner ["${fire ? '#a5382a' : style === 'stone' ? '#8c6d34' : '#4d7cba'}"]`, x, -20.75, { y: 7.7, size: 2 });
+  for (const [x, z] of [[-9.6, -9.5], [9.9, -9.5], [-8.6, -15.5], [9.4, -15.5], [-1.2, -17.5]]) { put('torch', x, z, { size: 1.5 }); level.lamps.push([x, 2.5, z + .3, 9, fire ? [3.4, 1.3, .35] : [2.7, 1.45, .55], 'fire']); }
+  if (style === 'stone') for (const [x, z, s] of [[-6.4, -2.2, 1.5], [-7.6, -4.4, 2.1], [8.4, -3, 1.7], [9.6, -5.2, 2.2], [-4.6, -14, 1.8], [-6.4, -13, 1.2], [1.2, -14.6, 1.4], [4.3, -.6, .5], [-3.6, 4.9, .9], [3.6, 5, .8]]) put('rock' + (R(x * 10 | 0, 1) * 3 | 0), x, z, { size: s, turn: z * 3 });
+});
+const cavernLevel = theme => buildLevel({ w: 0, h: 0, left: 22, right: 22, top: 32, bottom: 10, look: placeOf(theme), rise: 0,
+  char: (x, z) => Math.abs(x) > 10 + hash(z, 5) * 3 || z < -18 - hash(x, 6) * 3 ? '#' : (x + 7) ** 2 / 9 + (z + 10) ** 2 / 7 < 1 && theme !== 'hollow' ? '~' : '_',
+  extra(put, level) {
+    const R = (n, s) => hash(n, s, 79), hot = theme === 'hollow', glow = hot ? [1.9, .6, .2] : [.3, .95, 1.35];
+    put('roof', 0, 0, { y: 0 });
+    for (let i = 0; i < 15; i++) put('cliff' + (i % 3), -17 + i * 2.5, -23 - R(i, 1) * 3, { size: 2.3 + R(i, 2), tall: 1.7 + R(i, 3) * .9, turn: R(i, 4) * TAU });
+    for (const k of [-1, 1]) for (let i = 0; i < 6; i++) put('cliff' + (i % 3), k * (13 + R(i, 5) * 2), -20 + i * 4.4, { size: 2 + R(i, 6), tall: 1.6 + R(i, 7), turn: R(i, 8) * TAU });
+    for (let i = 0; i < 22; i++) put('spikes' + (i & 1), (R(i, 9) - .5) * 26, -9 - R(i, 10) * 13, { y: 7.6 + R(i, 11) * 2.6, size: 1 + R(i, 12) * 1.5, turn: R(i, 13) * TAU });
+    for (const [x, z, s] of [[-5.2, -5.5, 1.5], [-9, -4, 2.2], [.4, -15.5, 1.9], [9.2, -7, 2], [8.2, -15.5, 2.4], [-3.4, 5.1, .7]]) { if (hot) put('rune', x, z, { size: s, turn: .2 }); else put('crystal', x, z, { size: s, turn: x * 3 }); level.lamps.push([x, s * .8, z + .4, 3.4 * s, glow, true]); }
+    for (const [x, z, s] of [[-4.1, 4.9, 1.2], [4.1, 5, .8], [2.3, 5.2, .9], [6.6, -1.2, 1.8], [8, -.5, 1.2], [-6.6, -1.5, 1.3], [-1.4, -8, 1.1], [3.2, -16, 1.8], [11, -11, 2.4]]) put('rock' + (R(x * 10 | 0, 14) * 3 | 0), x, z, { size: s, turn: z * 3, sink: .05 });
+    if (!hot) for (let i = 0; i < 9; i++) { const x = -8 + R(i, 15) * 9, z = -6 - R(i, 16) * 11; put('mushrooms', x, z, { size: 1.2 + R(i, 17), turn: i }); }
+    for (let i = 0; i < 34; i++) put('pebbles' + (i & 1), (R(i, 18) - .5) * 17, 4 - R(i, 19) * 17, { size: .7 + R(i, 20) * .9, turn: i });
+  } });
+// The clearing where battles happen: short flowered turf, a trodden patch, boulders, old ruins, woods and mountains.
+const ARENA = { eye: [0, 2.35, 9], fov: 38 * Math.PI / 180, pitch: 8.4 * Math.PI / 180 };
+function arenaLevel(theme) {
+  if (placeOf(theme).inside) return placeOf(theme) === ROOM ? hallLevel(theme) : cavernLevel(theme);
+  const look = placeOf(theme), char = (x, z) => {
+    const dx = x - 1.6, dz = z + 1.5, path = Math.abs(x - 1 - Math.sin(z * .22) * 2.2) < 1.2 && z > -9;
+    if (dx * dx / 22 + dz * dz / 14 < 1 || (x - 6) ** 2 / 19 + (z + 12) ** 2 / 12 < 1 || // one patch before us, one under the foe
+      path && z > -4) return 'p';
+    if (Math.abs(x) > 13 + hash(z, 5) * 5 - (z < -18 ? 3 : 0) && z > -34 || z < -24 - hash(x, 6) * 7) return 'T';
+    if (hash(x, z, 3) < .09 && z < 3) return ',';
+    return '.';
+  };
+  return buildLevel({ w: 0, h: 0, left: 28, right: 28, top: 44, bottom: 10, char, look, lush: 1.25, grow: 1.3, rise: 0, extra(put) {
+    put('arch', 2.2, -20.5, { size: 1.42, turn: .14 }); put('wall0', 10.6, -7.2, { size: 1.12, turn: -.42 }); put('wall1', 13.6, -11.5, { size: 1.5, turn: -.2 }); put('column0', -3.2, -13.5, { size: 1.2 }); put('column1', 12.2, -17, { size: 1.4 });
+    const R = (n, s) => hash(n, s, 77);
+    for (const [x, z, s] of [[-4.1, 4.9, 1.25], [-2.5, 5.35, .75], [2.3, 5.2, .95], [4.1, 5, .8], [6.6, -1.2, 1.9], [8, -.5, 1.3], [5.1, -.7, .8], [4.3, -.1, .55], [-6.6, -1.5, 1.1], [-5.5, -2.6, .7], [-1.4, -8, 1.3], [.2, -8.6, .9], [3.9, -9, 1.1], [-8.6, -6.5, 1.5], [9.2, 2, 1.1], [2.6, -5.1, .4], [-1.8, -3.7, .45]]) put('rock' + (R(x * 10 | 0, 1) * 3 | 0), x, z, { size: s, turn: R(z * 10 | 0, 2) * TAU, sink: .05 * s });
+    for (let i = 0; i < 46; i++) { const x = (R(i, 3) - .5) * 24, z = 5.6 - R(i, 4) * 16; if (char(Math.floor(x), Math.floor(z)) !== 'p') put(['weeds0', 'weeds1', 'fern0', 'fern1', 'flower0', 'flower1', 'bush0'][R(i, 5) * 6.4 | 0], x, z, { size: .8 + R(i, 6) * .7, turn: R(i, 7) * TAU, hue: R(i, 8) }); }
+    for (let i = 0; i < 26; i++) put('pebbles' + (i & 1), 1.6 + (R(i, 11) - .5) * 9, -1.5 + (R(i, 12) - .5) * 7, { size: .6 + R(i, 13) * .7, turn: R(i, 14) * TAU });
+    for (const [n, x, z, s] of [['oak1', -9.2, -3.4, 1.75], ['oak0', -11.5, -8, 1.9], ['pine1', -8.2, -14, 1.7], ['pine0', -5.2, -19, 1.6], ['pine2', -1.8, -21, 1.7], ['pine1', 8.3, -18.5, 1.8], ['pine0', 10.8, -15, 2], ['pine1', 14, -13, 2.1], ['oak0', 15.6, -5, 1.8], ['pine2', 6.3, -22, 1.7], ['bush0', -6.9, -5, 1.8], ['bush1', 7.8, -5.4, 1.6], ['bush0', -3.9, -11, 1.5]]) put(n, x, z, { size: s, turn: x * 3, hue: R(x * 7 | 0, 9), sink: .08 });
+  } });
+}
+
+// ---- one frame ----
+const gameBox = canvas => { const r = canvas.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height, W: innerWidth, H: innerHeight }; };
+let cam = null; // the camera of the last frame, for clicks and speech bubbles
+function camera(canvas, info) {
+  const b = gameBox(canvas), battle = info.kind === 'battle', fov = battle ? ARENA.fov : 33 * Math.PI / 180, pitch = battle ? ARENA.pitch : 33.5 * Math.PI / 180;
+  let eye;
+  if (battle) { const sway = info.calm ? 0 : info.time; eye = [ARENA.eye[0] + Math.sin(sway * .21) * .035 + (info.shake ?? 0) * .02 * Math.sin(sway * 90), ARENA.eye[1] + Math.sin(sway * .33) * .02, ARENA.eye[2]]; }
+  else { const far = 14.6, [x, z] = info.target; eye = [x, Math.sin(pitch) * far + .5, z + Math.cos(pitch) * far]; }
+  const fwd = [0, -Math.sin(pitch), -Math.cos(pitch)], view = lookAt(eye, fwd), lens = mul(perspective(fov, W / H, .5, 160), view);
+  // the game's rectangle keeps the framing; whatever else the window has shows more of the world around it
+  const sx = b.w / b.W, sy = b.h / b.H, ox = (b.x + b.w / 2) / b.W * 2 - 1, oy = 1 - (b.y + b.h / 2) / b.H * 2;
+  const vp = mul(new Float32Array([sx, 0, 0, 0, 0, sy, 0, 0, 0, 0, 1, 0, ox, oy, 0, 1]), lens);
+  return cam = { eye, fwd, lens, vp, inv: invert(vp), lensBack: invert(lens), box: b, fov, pitch };
+}
+// Game coordinates (240x160) to a ray, and back
+function ray(x, y) { const p = apply(cam.lensBack, [x / W * 2 - 1, 1 - y / H * 2, 1]); return unit(p.slice(0, 3).map((v, i) => v - cam.eye[i])); }
+const screen = p => { const q = apply(cam.lens, p); return { x: (q[0] + 1) / 2 * W, y: (1 - q[1]) / 2 * H, far: q[3] }; };
+const onPlane = (x, y, axis, value) => { const d = ray(x, y), t = (value - cam.eye[axis]) / d[axis]; return cam.eye.map((v, i) => v + d[i] * t); };
+const visible = (vp, x, y, z, r) => { // a ball against the window, with some slack
+  const p = [0, 1, 3].map(k => vp[k] * x + vp[4 + k] * y + vp[8 + k] * z + vp[12 + k]), w = p[2];
+  if (w < -r) return false;
+  const m = r * 2.6 + Math.max(w, 0); return Math.abs(p[0]) < m + r * 1.4 && Math.abs(p[1]) < m + r * 1.8;
+};
+function picture(source, live) { // a game canvas as a texture
+  let t = pictures.get(source);
+  if (t && !live) return t;
+  gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+  if (!t) pictures.set(source, t = texture(0, 0, [gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE], source));
+  else { gl.bindTexture(gl.TEXTURE_2D, t); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, source); }
+  gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+  return t;
+}
+function pass(name, target, values) {
+  gl.bindFramebuffer(gl.FRAMEBUFFER, target ? target.frame : null); gl.viewport(0, 0, target ? target.w : out.width, target ? target.h : out.height);
+  use(name, values); gl.drawArrays(gl.TRIANGLES, 0, 3);
+}
+
+// info: { kind: 'world' | 'battle', theme, target [x, z], hour, night, dusk, time, sprites, hole, fade, fadeColor, flash, dim, shake, weather, quality 1 or 2 }
+// sprite: { canvas, corners | x, z, w, h, lift, ground, white, fire, mirror, shadow, live }
+function render(canvas, info) {
+  if (!gl) start(canvas);
+  const level = info.kind === 'battle' ? levelFor('arena ' + (placeOf(info.theme) === MEADOW ? '' : info.theme), () => arenaLevel(info.theme)) : levelFor(info.theme, () => mapLevel(info.theme));
+  const inside = level.look.inside;
+  if (level.room) { const { w, h } = level.room, [x, z] = info.target, into = (v, a, b) => a > b ? (a + b) / 2 : Math.min(b, Math.max(a, v)); info = { ...info, target: [into(x, 5, w - 5), into(z, 4.2, h - 3.8)] }; } // a small room is shown whole
+  if (inside) info = { ...info, weather: null, night: inside === 'cave' ? 1 : info.night };
+  out.style.display = 'block';
+  pace();
+  const ratio = Math.min(devicePixelRatio, 2), full = Math.min(1, (info.quality > 1 ? 2560 : 1600) / (innerWidth * ratio)), px = Math.max(320, Math.round(innerWidth * ratio * full * scale)), py = Math.max(200, Math.round(innerHeight * ratio * full * scale));
+  if (out.width !== px || out.height !== py) { out.width = px; out.height = py; }
+  resize(px, py);
+  const c = camera(canvas, info), open = daylight(info.hour, info.night, info.dusk, info.kind === 'battle'), look = level.look, light = inside ? shelter(open, look, info.kind === 'battle') : open, battle = info.kind === 'battle', weather = info.weather;
+  if (weather === 'rain' || weather === 'storm') { const k = weather === 'storm' ? .34 : .52; light.sunC = light.sunC.map(v => v * k * .5); for (const n of ['skyC', 'fogC', 'zenith', 'horizon', 'cloudC', 'fogSun']) light[n] = mixA(light[n], [.3, .35, .42].map(v => v * (1 - info.night * .85)), .62).map(v => v * (k + .3)); light.spriteSun = light.spriteSun.map(v => v * .35); }
+  if (weather === 'sun') { light.sunC = light.sunC.map((v, i) => v * [1.22, 1.14, 1][i]); light.fogSun = light.fogSun.map(v => v * 1.35); }
+
+  // the sun's own camera, moved in whole shadow pixels so shadows do not crawl
+  const reach = battle ? 17 : 19, mid = battle ? [1, 0, -4] : [info.target[0], 0, info.target[1] - 3.5], s = light.sun, side = unit([s[2], 0, -s[0]]), up = [s[1] * side[2] - s[2] * side[1], s[2] * side[0] - s[0] * side[2], s[0] * side[1] - s[1] * side[0]];
+  const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], step = reach * 2 / shadowSize, sxm = Math.round(dot(mid, side) / step) * step, sym = Math.round(dot(mid, up) / step) * step, szm = dot(mid, s), D = 34;
+  const sunVP = new Float32Array([side[0] / reach, up[0] / reach, -s[0] / D, 0, side[1] / reach, up[1] / reach, -s[1] / D, 0, side[2] / reach, up[2] / reach, -s[2] / D, 0, -sxm / reach, -sym / reach, szm / D, 1]);
+
+  const lamps = level.lamps.map(l => ({ l, d: Math.hypot(l[0] - c.eye[0], l[2] - c.eye[2] + 12) })).filter(o => o.d < 22 && (o.l[5] || info.night > .02)).sort((a, b) => a.d - b.d).slice(0, 10);
+  const lights = new Float32Array(48), lightC = new Float32Array(36); let lightN = 0;
+  const addLight = (x, y, z, r, color, k = 1) => { if (lightN < 12) { lights.set([x, y, z, r], lightN * 4); lightC.set(color.map(v => v * k), lightN++ * 3); } }, flicker = l => l[5] === 'fire' && !info.calm ? .9 + .1 * Math.sin(info.time * 8 + l[0] * 5) * Math.sin(info.time * 13 + l[2]) : 1;
+  if (inside === 'cave' && info.hole) addLight(info.hole[0], 1.9, info.hole[1] + 1.5, 8, look.hot ? [1.7, 1.1, .7] : [1.75, 1.35, .9]); // the lantern you carry
+  for (const p of info.sprites) if (p.fire) addLight(p.x + (p.glowX ?? 0), p.ground + p.h * .35, p.z + .4, p.h * 1.15, [1.5, .55, .14], (.5 + .08 * Math.sin(info.time * 9 + p.x) + .5 * info.night) * p.fire);
+  for (const { l } of lamps) addLight(l[0], l[1], l[2], l[3], l[4], l[5] ? (inside ? 1 + info.night * .35 : .7 + info.night) * flicker(l) : info.night * (.94 + .06 * Math.sin(info.time * 7 + l[0] * 5)));
+  const blobs = new Float32Array(64), people = info.sprites.filter(p => p.shadow !== 0).slice(0, 16);
+  people.forEach((p, i) => blobs.set([p.x, p.z + .04, p.w * (p.foot ?? .42), .62 * Math.max(0, 1 - (p.lift ?? 0) * .7)], i * 4));
+  let hole = [0, 0, 1, -1];
+  if (info.hole && inside !== 'cave') { const q = apply(c.vp, [info.hole[0], .75, info.hole[1]]), r = apply(c.vp, [info.hole[0] + 2.1, .75, info.hole[1]]); hole = [(q[0] + 1) / 2 * px, (q[1] + 1) / 2 * py, Math.abs(r[0] - q[0]) / 2 * px, q[3]]; }
+  const V = {
+    uVP: c.vp, uSunVP: sunVP, uEye: c.eye, uFwd: c.fwd, uSun: light.sun, uSunC: light.sunC, uSkyC: light.skyC, uGroundC: light.groundC, uFogC: light.fogC, uFogSun: light.fogSun, uTint: look.tint,
+    uFog: [look.fog[0] * (weather ? 1.5 : 1) * (battle ? .95 : 1), look.fog[1], battle ? 9 : 13, inside ? 0 : weather ? .3 : .8], uWind: inside ? .1 : 1, uTime: info.calm ? 0 : info.time, uNight: info.night, uDim: 1 - (info.dim ?? 0), uExposure: .74, uShadow: shadow.tex, uNoise: textures.noise,
+    uLights: lights, uLightC: lightC, uLightN: lightN, uBlobs: blobs, uBlobN: people.length, uHole: hole, uHoleIn: inside === 'room' && info.hole ? [.9, info.hole[1] + .1] : [0, 0], uLeaves: textures.leaves, uLabels: textures.labels ??= texture(0, 0, [gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE], NATURE.labelMap(), { mips: true }), uMoss: look.moss,
+    uGround: level.ground, uArea: level.area, uGrassA: lin(look.grassA), uGrassB: lin(look.grassB), uGrassDry: lin(look.dry), uDirtC: lin(look.dirt), uRockC: lin(look.rock), uWaterC: lin(look.water),
+    uSpriteSun: light.spriteSun, uSpriteSky: light.spriteSky, uRim: [Math.sign(s[0]) * 1.2, -1.2], uBack: c.inv, uZenith: light.zenith, uHorizon: light.horizon, uCloudC: light.cloudC, uLand: [.85, .035, weather ? .36 : .5, info.night], uCasting: false,
+  };
+
+  // which copies can be seen, or throw a shadow into what can be seen
+  const shown = [];
+  for (const name in level.copies) {
+    const all = level.copies[name], m = model(name), keep = new Float32Array(all.length); let n = 0;
+    for (let i = 0; i < all.length; i += 8) { const r = Math.max(m.wide, m.tall * .6) * all[i + 3] + .5, y = all[i + 1] + m.tall * all[i + 3] * .5; if (visible(c.vp, all[i], y, all[i + 2], r) || Math.abs(all[i] - mid[0]) < reach && Math.abs(all[i + 2] - mid[2]) < reach && m.tall > 1) { keep.set(all.subarray(i, i + 8), n); n += 8; } }
+    if (n) { gl.bindBuffer(gl.ARRAY_BUFFER, m.copies); gl.bufferData(gl.ARRAY_BUFFER, keep.subarray(0, n), gl.DYNAMIC_DRAW); shown.push([m, n / 8]); }
+  }
+  const solids = () => { for (const [m, n] of shown) { gl.bindVertexArray(m.vao); gl.drawArraysInstanced(gl.TRIANGLES, 0, m.count, n); } };
+  const cards = casting => {
+    for (const p of info.sprites) {
+      const a = p.ground + (p.lift ?? 0), k = p.corners ?? [[p.x - p.w / 2, a, p.z], [p.x + p.w / 2, a, p.z], [p.x - p.w / 2, a + p.h, p.z], [p.x + p.w / 2, a + p.h, p.z]], turn = Math.atan2(s[0], s[2]);
+      use('sprite', { ...V, uCasting: casting, uCorner: k.flat(), uTurn: [p.x, p.z, Math.cos(turn), Math.sin(turn)], uTex: picture(p.canvas, p.live), uLook: [p.ground - .02, p.white ?? 0, p.fire ? 1 : 0, +!!p.mirror] });
+      gl.bindVertexArray(quad); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    }
+  };
+
+  gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.depthMask(true); gl.disable(gl.BLEND); gl.disable(gl.CULL_FACE);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, shadow.frame); gl.viewport(0, 0, shadowSize, shadowSize); gl.clear(gl.DEPTH_BUFFER_BIT);
+  const cast = { ...V, uCasting: true, uShadow: null };
+  gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(1.4, 3);
+  use('mesh', cast); solids(); V.uShadow = null; cards(true); V.uShadow = shadow.tex;
+  gl.disable(gl.POLYGON_OFFSET_FILL);
+
+  gl.bindFramebuffer(gl.FRAMEBUFFER, targets.many); gl.viewport(0, 0, px, py); gl.clearColor(...inside ? light.fogC : [0, 0, 0], 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  const deepFirst = inside === 'cave'; // rock fills the picture: find the nearest first, so only what is seen gets lit
+  if (deepFirst) { gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(1, 8); gl.colorMask(false, false, false, false); use('mesh', { ...cast, uSunVP: c.vp }); solids(); gl.colorMask(true, true, true, true); gl.disable(gl.POLYGON_OFFSET_FILL); } // the offset hides rounding: the same rock must never lose to itself
+  gl.enable(gl.SAMPLE_ALPHA_TO_COVERAGE);
+  cards(false);
+  gl.depthMask(!deepFirst); use('mesh', V); solids(); gl.depthMask(true);
+  gl.disable(gl.SAMPLE_ALPHA_TO_COVERAGE);
+  if (level.grass) { use('grass', V); gl.bindVertexArray(level.grass.vao); gl.bindBuffer(gl.ARRAY_BUFFER, level.grass.buffer); }
+  for (const k of level.grass?.chunks ?? []) {
+    const d = Math.hypot(k.x - c.eye[0], k.z - c.eye[2], c.eye[1]); if (d > 46 || !visible(c.vp, k.x, 0, k.z, 3)) continue;
+    const n = Math.ceil(k.count * (info.quality > 1 ? 1 : .6) * Math.min(1, Math.max(.16, 1.45 - d * .036)));
+    gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 32, k.from * 32); gl.vertexAttribDivisor(0, 1);
+    gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 32, k.from * 32 + 16); gl.vertexAttribDivisor(1, 1);
+    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 7, n);
+  }
+  if (level.floor) { use('ground', V); gl.bindVertexArray(level.floor.vao); gl.drawElements(gl.TRIANGLES, level.floor.count, gl.UNSIGNED_INT, 0); }
+  if (!inside) { gl.bindVertexArray(quad); use('sky', V); gl.drawArrays(gl.TRIANGLES, 0, 3); }
+  if (level.water) { gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); use('water', V); gl.bindVertexArray(level.water.vao); gl.drawArrays(gl.TRIANGLES, 0, level.water.count); gl.disable(gl.BLEND); }
+
+  gl.bindFramebuffer(gl.READ_FRAMEBUFFER, targets.many);
+  gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, targets.scene.frame); gl.blitFramebuffer(0, 0, px, py, 0, 0, px, py, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+  gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, targets.zFrame); gl.blitFramebuffer(0, 0, px, py, 0, 0, px, py, gl.DEPTH_BUFFER_BIT, gl.NEAREST);
+  gl.invalidateFramebuffer(gl.READ_FRAMEBUFFER, [gl.COLOR_ATTACHMENT0, gl.DEPTH_ATTACHMENT]);
+
+  gl.disable(gl.DEPTH_TEST); gl.depthMask(false); gl.bindVertexArray(quad);
+  const t = targets, base = { ...V, uInv: c.inv, uB: null, uC: null, uD: null }, size = o => [1 / o.w, 1 / o.h];
+  pass('ao', t.ao, { ...base, uA: t.z, uPx: size(t.ao) }); pass('aoBlur', t.aoSoft, { ...base, uA: t.ao.tex, uPx: size(t.ao) });
+  pass('shafts', t.shafts, { ...base, uA: t.z, uPx: size(t.shafts), uAir: [inside ? battle ? .13 : inside === 'room' ? .12 * (1 - info.night * .8) : .01 : (battle ? .05 : .016) * (1 - info.night * .6) * (weather && weather !== 'sun' ? .3 : 1), battle ? 26 : 30, inside ? 1 : 0] });
+  pass('blur', t.shaftsB, { ...base, uA: t.shafts.tex, uPx: [1 / t.shafts.w, 0] }); pass('blur', t.shafts, { ...base, uA: t.shaftsB.tex, uPx: [0, 1 / t.shafts.h] });
+  pass('combine', t.lit, { ...base, uA: t.scene.tex, uB: t.aoSoft.tex, uC: t.shafts.tex, uPx: size(t.lit) });
+  pass('bright', t.glow[0], { ...base, uA: t.lit.tex, uPx: size(t.lit) });
+  for (let i = 1; i < t.glow.length; i++) pass('shrink', t.glow[i], { ...base, uA: t.glow[i - 1].tex, uPx: size(t.glow[i - 1]) });
+  for (let i = t.up.length - 1; i >= 0; i--) { const from = i === t.up.length - 1 ? t.glow[i + 1] : t.up[i + 1]; pass('grow', t.up[i], { ...base, uA: from.tex, uB: t.glow[i].tex, uPx: size(from) }); }
+  const b = c.box, far = battle ? null : Math.hypot(14.6);
+  pass('final', null, { ...base, uA: t.lit.tex, uB: t.z, uC: t.up[0].tex, uPx: [1 / px, 1 / py], uFocus: battle ? [6.2, 17, .035, py / 190] : [far - 4.6, far + 8, .045, py / 230], uFade: [...lin(info.fadeColor ?? '#000000').map(v => v ** (1 / 2.2)), info.fade ?? 0], uFlash: info.flash ? [...lin(info.flash.c).map(v => v ** (1 / 2.2)), info.flash.a] : [0, 0, 0, 0], uRain: [weather === 'storm' ? 1 : weather === 'rain' ? .6 : 0, +(weather === 'storm'), +(weather === 'sun')], uView: [(b.x + b.w / 2) / b.W, 1 - (b.y + b.h / 2) / b.H, Math.max(b.w, b.W * .8) / b.W, Math.max(b.h, b.H * .8) / b.H] });
+  gl.depthMask(true);
+}
+// Too slow for a while: draw fewer pixels. Never more again in the same visit, so it does not hunt up and down.
+function pace() {
+  const t = performance.now(), ms = t - lastT; lastT = t;
+  if (ms > 120 || document.hidden) return;
+  slow += (Math.min(ms, 50) - slow) * .015; // about a second of slow frames, so one hitch does not cost sharpness
+  if (slow > 24 && scale > .5) { scale *= .84; slow = 14; }
+}
+function hide() { if (out) out.style.display = 'none'; }
+
+return {
+  get failed() { return failed; }, get scale() { return scale; }, get frameTime() { return slow; },
+  // Draws one frame. Returns false if this computer cannot, and then never tries again.
+  frame(canvas, info) {
+    if (failed) return false;
+    try { render(canvas, info); return true; } catch (e) { console.warn('2.5D view turned off:', e.message); failed = true; hide(); return false; }
+  },
+  hide, screen, onPlane,
+  // Where a battle picture stands: the spot on the ground below its feet, sized so it covers w x h game pixels
+  stand(canvas, x, feet, w, h) { camera(canvas, { kind: 'battle', calm: true }); const p = onPlane(x, feet, 1, 0), far = screen(p).far, k = 2 * far * Math.tan(ARENA.fov / 2) / H; return { x: p[0], z: p[2], w: w * k, h: h * k, ground: 0, unit: k }; },
+  // The ground height of a place already built, and everything needed to check a frame
+  heightAt: (theme, x, z) => levels.get(theme)?.height(x, z) ?? 0,
+  stats: () => ({ card: gl?.getParameter(gl.getExtension('WEBGL_debug_renderer_info')?.UNMASKED_RENDERER_WEBGL ?? gl.RENDERER), size: [out?.width, out?.height], scale, ms: +slow.toFixed(1), grass: [...levels.values()].map(l => l.grass?.total ?? 0), error: gl?.getError() }),
+};
+})();
+
+</script>
+<script>
 // Saves -----------------------------------------------------------------------------------------
 const SAVE_KEY = 'wildrune-save', FILE_KEY = 'wildrune-file-choice', FX_KEY = 'wildrune-effects';
 const MAX_SAVE = 200000, MAX_COINS = 999999, MAX_ITEM = 99, MAX_BOX = 300;
@@ -3128,8 +5000,12 @@ function frame(t) {
   let n = (t - last) * .06;
   if (Math.abs(n - 1) < .1) n = 1; // near 60Hz: exactly one step a frame, so walking never judders
   last = t;
+  deep = deepScene();
   draw();
-  applyEffects();
+  if (deep) drawDeep();
+  else { if (world3d) world3d.hide(); applyEffects(); }
+  document.body.classList.toggle('deep', deep);
+  document.body.classList.toggle('bars', deep && layers.includes(cineBars));
   due = Math.min(due + n, 5);
   runStep();
 }
@@ -3143,11 +5019,54 @@ function draw() {
   for (const l of layers) l();
   if (fade > 0) {
     ctx.globalAlpha = fade; ctx.fillStyle = fadeColor;
+    if (deep) ctx.globalCompositeOperation = 'destination-out'; // the landscape behind fades by itself
     ctx.fillRect(0, 0, 240, 160);
-    ctx.globalAlpha = 1;
+    ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
   }
 }
 
+// The 2.5D view (w3d.js) draws places and battles as a real landscape or room behind this canvas. Without it, or with View on Classic, everything is drawn here.
+const VIEW_KEY = 'wildrune-view', VIEWS = ['Classic', '2.5D', '2.5D high'];
+const world3d = typeof W3D === 'undefined' ? null : W3D;
+let deep = false, viewLevel = VIEWS[stored(VIEW_KEY)] ? +stored(VIEW_KEY) : 2;
+const deepScene = () => !!world3d && !world3d.failed && viewLevel > 0 && !!S && !!P && (view === drawWorld || view === drawBattle);
+const boxes = new WeakMap();
+function solidBox(pic) { // the drawn part of a picture: left, top, right, bottom
+  if (boxes.has(pic)) return boxes.get(pic);
+  const w = pic.width, a = pic.getContext('2d').getImageData(0, 0, w, pic.height).data;
+  let l = w, r = -1, t = pic.height, b = -1;
+  for (let i = 3; i < a.length; i += 4) if (a[i] > 100) { const x = (i >> 2) % w, y = (i >> 2) / w | 0; l = Math.min(l, x); r = Math.max(r, x); t = Math.min(t, y); b = Math.max(b, y); }
+  if (r < 0) return { l: 0, t: 0, r: w - 1, b: pic.height - 1 }; // still loading: ask again next time
+  const box = { l, t, r, b };
+  boxes.set(pic, box);
+  return box;
+}
+// A battle picture whose top left corner belongs at x, y on the game screen
+function battleCard(pic, x, y, side) { // the far side stands a little further off, so the HP panel leaves its feet free
+  const b = solidBox(pic), low = b.b + 1, far = y < 0, k = far ? .84 : 1, s = world3d.stand(ctx.canvas, x + 48, y + low - (far ? 8 : 0), 96 * k, 96 * k), drop = side?.drop ?? 0;
+  return { canvas: pic, ...s, x: s.x + (side?.dx ?? 0) * s.unit, lift: -((96 - low) * k + drop) * s.unit, white: side?.white ? 1 : 0, fire: side?.mon.line === 'fire' ? 1 : 0, foot: (b.r - b.l) / 96 * .42 * k, shadow: drop > 60 ? 0 : 1 };
+}
+const UPRIGHT = 1.2; // people are drawn a little taller, as the camera looks down on them
+function worldCards() {
+  const m = here(), cards = [], add = (pic, px, py, w, h, o = {}) => { const x = px / 16 + .5, z = py / 16 + .78; cards.push({ canvas: pic, x, z, w, h: h * UPRIGHT, ground: world3d.heightAt(S.map, x, z), ...o }); };
+  for (const p of [...npcs, P]) add(personSprite(p.look, p.dir, p.frame), p.px, p.py, 1.12, 1.12 * 21 / 16);
+  const lead = S.party.find(alive), pic = F && lead && !(F.x === P.x && F.y === P.y) && followerPic(lead, F.dir);
+  if (pic) {
+    const moving = F.px !== F.x * 16 || F.py !== F.y * 16, idle = tick % 260, hop = moving ? (tick >> 3) % 2 : idle < 12 ? Math.sin(idle / 12 * Math.PI) * 3 : 0;
+    add(pic, F.px, F.py, pic.width / 15, pic.height / 15, { lift: hop / 16, z: F.py / 16 + .74 });
+  }
+  if (m.boss && !S.flags[m.boss.flag]) { const b = monSprite(m.boss.line, 0); if (b) add(b, m.boss.x * 16, m.boss.y * 16, 3, 3, { lift: -(95 - solidBox(b).b) / 32 * UPRIGHT + .06 * Math.sin(tick / 40), fire: m.boss.line === 'fire' ? 1 : 0 }); }
+  return cards;
+}
+function drawDeep() {
+  effects?.hide();
+  const common = { hour: hour(), night: nightness(), dusk: duskness(), time: tick / 60, theme: S.map, calm: calm.matches, fade, fadeColor, quality: viewLevel };
+  if (view === drawWorld) return world3d.frame(ctx.canvas, { ...common, kind: 'world', target: [P.px / 16 + .5, P.py / 16 + .5], hole: [P.px / 16 + .5, P.py / 16 + .78], sprites: worldCards() });
+  const sprites = [], t = tick % 320, strike = B.weather === 'storm' && !calm.matches && (t < 3 || t > 7 && t < 10);
+  if (B.showTrainer && personPicture(B.trainer.id)) sprites.push(battleCard(personPicture(B.trainer.id), 136, -10));
+  for (const [side, x, y, back] of [[B.foe, 136, -10, false], [B.me, 12, 16, true]]) if (!side.hide) sprites.push(battleCard(monSprite(side.mon.line, side.mon.stage, back), x, y, side));
+  world3d.frame(ctx.canvas, { ...common, kind: 'battle', sprites, weather: B.weather, dim: B.dim, shake: calm.matches ? 0 : B.shake, flash: strike ? { c: '#ecf0ff', a: .4 } : B.flash?.a > .02 ? B.flash : null });
+}
 // Screen effects are optional: with fx.js missing or failing, the plain canvas is the game.
 let effects = typeof FX === 'undefined' ? null : FX, covered = -1; // covered = tick at which a full-screen list hid the scene
 function applyEffects() {
@@ -3202,8 +5121,10 @@ function pages(text) {
   while (lines.length) out.push(lines.splice(0, 3));
   return out;
 }
+// A window on the bottom strip. Over the landscape it floats clear of the screen's edges.
+function stripWindow(x, w) { if (deep) drawWindow(ctx, x || 3, 109, w - (x ? 0 : 3) - (x + w === 240 ? 3 : 0), 50); else drawWindow(ctx, x, 112, w, 48); }
 function drawBox(lines, chars = 999) {
-  drawWindow(ctx, 0, 112, 240, 48);
+  stripWindow(0, 240);
   lines.forEach((l, i) => { drawText(ctx, l.slice(0, Math.max(0, chars)), 9, 120 + i * 12); chars -= l.length; });
 }
 
@@ -3245,6 +5166,8 @@ const speak = (who, text) => say(text, false, who);
 
 // Returns the chosen index, or -1 for back. away = clicking beside the menu goes back. Items are a label or [label, right-hand label]. info(index, top) draws extras.
 async function choose(items, { x = 0, y = 0, w = 84, dy = 12, cols = 1, rows = 99, h, at = 0, back = true, away = back, info } = {}) {
+  const strip = y === 112;
+  if (deep && strip) { y -= 2; if (!x) { x = 3; w -= 3; } } // keeps the list inside the floating window
   const n = items.length, cw = (w - 8) / cols;
   let i = clamp(at, 0, n - 1), top = 0;
   rows = Math.min(rows, Math.ceil(n / cols));
@@ -3256,7 +5179,7 @@ async function choose(items, { x = 0, y = 0, w = 84, dy = 12, cols = 1, rows = 9
   return layer(() => {
     const row = Math.floor(i / cols);
     top = clamp(top, row - rows + 1, row);
-    drawWindow(ctx, x, y, w, h);
+    strip ? stripWindow(x - (deep && x === 3 ? 3 : 0), w + (deep && x === 3 ? 3 : 0)) : drawWindow(ctx, x, y, w, h);
     for (let k = top * cols; k < Math.min(n, (top + rows) * cols); k++) {
       const [label, right] = [items[k]].flat(), tx = x + 5 + k % cols * cw;
       const ty = y + 4 + (Math.floor(k / cols) - top) * dy + Math.floor((Math.min(dy, 20) - 8) / 2);
@@ -3558,6 +5481,11 @@ function drawFollower() {
 }
 
 function drawWorld() {
+  if (deep) { // only the marks above people's heads are left to draw
+    ctx.clearRect(0, 0, 240, 160);
+    for (const p of npcs) if (p.alert) { const s = world3d.screen([p.px / 16 + .5, 2.1, p.py / 16 + .78]), x = Math.round(s.x) - 8, y = Math.round(s.y) - 18; drawWindow(ctx, x, y, 16, 18); drawText(ctx, '!', x + 7, y + 5, '#d02818', null); }
+    return;
+  }
   const m = here(), [cx, cy] = camera();
   const x0 = Math.max(0, cx >> 4), x1 = Math.min(m.rows[0].length - 1, (cx + 239) >> 4), y0 = Math.max(0, cy >> 4), y1 = (cy + 159) >> 4;
   ctx.fillStyle = '#000'; ctx.fillRect(0, 0, 240, 160);
@@ -3634,8 +5562,17 @@ function findPath(done) {
 
 // What a click on the map means: { menu }, or done(x, y) for where to walk plus, for a person or sign, the target to use there.
 function aim(spot) {
-  const [cx, cy] = camera(), x = spot.x + cx, y = spot.y + cy, tx = Math.floor(x / 16), ty = Math.floor(y / 16);
-  const over = p => x >= p.px && x < p.px + 16 && y >= p.py - 7 && y < p.py + 16;
+  const [cx, cy] = camera();
+  let x = spot.x + cx, y = spot.y + cy, over = p => x >= p.px && x < p.px + 16 && y >= p.py - 7 && y < p.py + 16;
+  if (deep) {
+    const at = (a, h, b) => world3d.screen([a, h, b]), ground = world3d.onPlane(spot.x, spot.y, 1, 0);
+    x = ground[0] * 16; y = ground[2] * 16;
+    over = p => { const l = at(p.px / 16, 0, p.py / 16 + .78), r = at(p.px / 16 + 1, 1.6, p.py / 16 + .78); return spot.x >= l.x && spot.x < r.x && spot.y >= r.y && spot.y < l.y + 2; };
+    const front = (z, l, r, top) => { const h = world3d.onPlane(spot.x, spot.y, 2, z); return h[0] >= l && h[0] < r && h[1] >= 0 && h[1] < top; }; // things that stand up hide the ground behind them
+    const b = here().buildings?.find(b => front(b.y + 3.1, b.x, b.x + 5, 2.6)), sign = Object.keys(here().signs ?? {}).map(k => k.split(',').map(Number)).find(([a, c]) => front(c + .5, a, a + 1, 1.1));
+    if (sign) { x = sign[0] * 16 + 8; y = sign[1] * 16 + 8; } else if (b) { x = b.x * 16 + 40; y = b.y * 16 + 56; }
+  }
+  const tx = Math.floor(x / 16), ty = Math.floor(y / 16);
   const target = npcs.find(over) ?? (here().signs?.[tx + ',' + ty] ? { x: tx, y: ty } : null);
   if (target) return { target, done: (a, b) => Math.abs(a - target.x) + Math.abs(b - target.y) === 1 && !warpAt(a, b) };
   if (over(P)) return { menu: true };
@@ -3922,7 +5859,7 @@ const TEXT_SPEEDS = [['Slow', 1], ['Normal', 2], ['Fast', 4], ['Instant', 999]],
 let textSpeed = [0, 1, 2, 3].includes(+stored(TEXT_KEY)) && stored(TEXT_KEY) !== null ? +stored(TEXT_KEY) : 1;
 async function settings(x = 62, y = 30) {
   for (let i = 0; ;) {
-    const rows = [['Sound', LEVELS[soundLevel()]], ...(effects ? [['Effects', effects.levels[effects.level]]] : []), ['Text', TEXT_SPEEDS[textSpeed][0]], 'Back'];
+    const rows = [['Sound', LEVELS[soundLevel()]], ...(effects ? [['Effects', effects.levels[effects.level]]] : []), ...(world3d && !world3d.failed ? [['View', VIEWS[viewLevel]]] : []), ['Text', TEXT_SPEEDS[textSpeed][0]], 'Back'];
     i = await choose(rows, { x, y, w: 104, at: i });
     const name = rows[i]?.[0], sub = { x: x + 24, y: y + 12 };
     if (name === 'Sound') {
@@ -3933,6 +5870,12 @@ async function settings(x = 62, y = 30) {
       if (level >= 0) {
         effects.setLevel(level);
         try { localStorage.setItem(FX_KEY, String(level)); } catch { /* remembered for this visit only */ }
+      }
+    } else if (name === 'View') {
+      const v = await choose(VIEWS, { ...sub, at: viewLevel });
+      if (v >= 0) {
+        viewLevel = v;
+        try { localStorage.setItem(VIEW_KEY, String(v)); } catch { /* remembered for this visit only */ }
       }
     } else if (name === 'Text') {
       const s = await choose(TEXT_SPEEDS.map(t => t[0]), { ...sub, at: textSpeed });
@@ -3977,16 +5920,16 @@ function drawSide(side, x, y, back) {
 }
 function drawInfo(side, x, y, own) {
   if (side.hide) return;
-  const max = stat(side.mon, 'hp'), lv = 'Lv' + side.mon.level, barY = y + (own ? 15 : 19);
-  drawWindow(ctx, x, y, 104, own ? 32 : 30);
+  const max = stat(side.mon, 'hp'), lv = 'Lv' + side.mon.level, more = own && deep ? 4 : 0, barY = y + (own ? 15 + more / 2 : 19); // more: taller over the landscape, where there is room
+  drawWindow(ctx, x, y, 104, own ? 32 + more : 30);
   drawText(ctx, monName(side.mon), x + 7, y + 5);
   drawText(ctx, lv, x + 97 - textWidth(lv), y + 5);
   drawText(ctx, 'HP', x + 7, barY - 2, '#a06820', null);
   bar(x + 24, barY, 72, side.hp / max, hpColor(side.hp / max));
   if (!own) return;
   const hp = `${Math.ceil(side.hp)}/${max}`;
-  drawText(ctx, hp, x + 97 - textWidth(hp), y + 18);
-  bar(x + 8, y + 27, 88, side.xp, '#3890d8', 1);
+  drawText(ctx, hp, x + 97 - textWidth(hp), y + 18 + more);
+  bar(x + 8, y + 27 + more, 88, side.xp, '#3890d8', 1);
 }
 // The battle scene is built from the zone's own map tiles, so a fight looks like the place you walked in.
 const scenes = {};
@@ -4044,6 +5987,12 @@ function drawWeather() {
   if (storm && !calm.matches && (t < 3 || t > 7 && t < 10)) { ctx.fillStyle = 'rgba(236,240,255,.4)'; ctx.fillRect(0, 0, 240, 112); }
 }
 function drawBattle() {
+  if (deep) { // w3d.js draws the field, the Runekin and the weather
+    ctx.clearRect(0, 0, 240, 160);
+    if (B.chains) drawChains();
+    drawParts();
+    return drawBattlePanels();
+  }
   ctx.save();
   if (B.shake > 0) ctx.translate(tick % 4 < 2 ? 2 : -2, tick % 6 < 3 ? 1 : 0);
   ctx.drawImage(scenes[S.map] ??= battleScene(S.map), 0, 0);
@@ -4056,10 +6005,13 @@ function drawBattle() {
   drawParts();
   ctx.restore();
   if (B.weather) drawWeather();
+  drawBattlePanels();
+}
+function drawBattlePanels() {
   drawInfo(B.foe, 8, 10, false);
-  drawInfo(B.me, 130, 79, true);
+  drawInfo(B.me, 130, deep ? 72 : 79, true);
   if (B.rune) drawRune(ctx, Math.round(B.rune.x), Math.round(B.rune.y), B.rune.open);
-  drawWindow(ctx, 0, 112, 240, 48);
+  stripWindow(0, 240);
 }
 
 async function sendOut(side, text) {
@@ -4233,7 +6185,7 @@ function drawParts() {
     }
   }
   ctx.globalAlpha = 1; ctx.lineWidth = 1;
-  if (B.flash?.a > .02) { ctx.globalAlpha = B.flash.a; ctx.fillStyle = B.flash.c; ctx.fillRect(0, 0, 240, 112); ctx.globalAlpha = 1; }
+  if (B.flash?.a > .02 && !deep) { ctx.globalAlpha = B.flash.a; ctx.fillStyle = B.flash.c; ctx.fillRect(0, 0, 240, 112); ctx.globalAlpha = 1; }
 }
 
 async function attack(att, def, id) {
@@ -4412,7 +6364,7 @@ async function pickFighter(back) {
 async function pickMove(mon) {
   const i = await choose(mon.moves.map(m => MOVES[m.id].name), { y: 112, w: 112, h: 48, dy: 10, at: B.me.lastMove, info: k => {
     const m = mon.moves[k], move = MOVES[m.id], eff = effect(m.id, B.foe.mon);
-    drawWindow(ctx, 112, 112, 128, 48);
+    stripWindow(112, 128);
     drawText(ctx, typeName(move.type), 120, 119, TYPE_COLOR[move.type]);
     drawText(ctx, `PP ${m.pp}/${move.pp}`, 120, 131, m.pp ? undefined : '#c83828');
     const [text, color] = !move.power ? [move.info, '#4858a0'] : eff > 1 ? ['Strong against foe', '#288038'] : eff < 1 ? ['Weak against foe', '#c83828'] : ['Normal damage'];
@@ -4814,6 +6766,7 @@ function resize() {
   const scale = Math.max(1, Math.min(innerWidth / 240, room / 160));
   c.style.width = 240 * scale + 'px';
   c.style.height = 160 * scale + 'px';
+  document.body.style.setProperty('--screen-h', c.style.height);
 }
 
 if (typeof document !== 'undefined') {

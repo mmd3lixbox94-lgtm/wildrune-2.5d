@@ -2,7 +2,7 @@
 
 Original GBA-era monster RPG (240x160 canvas, scaled up, pixelated). Plain classic `<script>` files, no modules,
 no build, no dependencies, no external assets. Must work by double-clicking index.html (file://).
-Script order: data.js, rules.js, art.js, art-sprites.js, art-opening.js, art-people.js, fx.js, sound.js, game.js.
+Script order: data.js, rules.js, art.js, art-sprites.js, art-opening.js, art-people.js, fx.js, sound.js, w3d-mesh.js, w3d-props.js, w3d-furniture.js, w3d-nature.js, w3d-rooms.js, w3d-shaders.js, w3d.js, game.js.
 `node build.js` regenerates art-sprites.js from sprites/ and bundles everything into Wildrune.html: run it after any change. Top-level consts are shared between them.
 Nothing from Pokemon: no names, designs, sprites, music or logos.
 
@@ -79,3 +79,10 @@ WebGL post-processing of the finished 240x160 frame, onto its own canvas over th
 theme, tick, lights: [{ x, y, r, color }] }` in 240x160 coordinates. Levels Off, Soft, Full. With no WebGL the plain canvas shows.
 
 People: anyone who is not a trainer, the Professor, the keeper or a guard takes a step or looks around about every 4 seconds, within 2 tiles of home.
+
+## w3d*.js: the 2.5D view
+
+Every map and battle is drawn as a lit 3D place (WebGL2) on a canvas behind the 240x160 one; the pixel characters stand in it as cards. A map with W in its rows is a room (w3d-rooms.js, furniture from the map letters), `cave` and `hollow` are caves, the rest is landscape. The title, the opening and evolutions stay on the plain canvas.
+`W3D = { frame(canvas, info), hide(), screen(p), onPlane(x, y, axis, value), stand(canvas, x, feet, w, h), heightAt(map, x, z), stats(), failed, scale, frameTime }`. 1 unit = 1 tile, y up.
+Optional: without WebGL2 (`failed`) or with Settings > View on Classic, the game draws everything itself as before.
+Models come from the map letters (data.js), so a map edit shows up in both views.

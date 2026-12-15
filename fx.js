@@ -279,6 +279,7 @@ function render(canvas, info) {
 return {
   levels: ['Off', 'Soft', 'Full'],
   level: 1,
+  hide,
   setLevel(n) { this.level = Math.max(0, Math.min(2, Math.round(n) || 0)); if (!this.level) hide(); },
   // Call once a frame after drawing. Never throws: if anything fails, the plain game canvas shows.
   apply(canvas, info) {

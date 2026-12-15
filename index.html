@@ -8,6 +8,9 @@
   body { margin: 0; background: #14141c; color: #c8c8d0; font: 14px/1.5 system-ui, sans-serif; text-align: center; }
   canvas { display: block; margin: 0 auto; background: #000; image-rendering: pixelated; cursor: pointer; }
   #help { margin: 0; padding: 8px 12px; }
+  body.deep #screen { background: none; }
+  body.bars::before { content: ''; position: absolute; inset: 0 0 auto; height: var(--screen-h); z-index: -1; background: linear-gradient(#000 8.75%, transparent 0 91.25%, #000 0); } /* the story bars, beside the canvas too */
+  body.deep #help { background: rgba(16,18,28,.72); }
   kbd { color: #fff; font: inherit; font-weight: 600; }
 </style>
 </head>
@@ -29,6 +32,13 @@
 <script src="fx.js"></script>
 <script src="music-data.js"></script>
 <script src="sound.js"></script>
+<script src="w3d-mesh.js"></script>
+<script src="w3d-props.js"></script>
+<script src="w3d-furniture.js"></script>
+<script src="w3d-nature.js"></script>
+<script src="w3d-rooms.js"></script>
+<script src="w3d-shaders.js"></script>
+<script src="w3d.js"></script>
 <script src="game.js"></script>
 </body>
 </html>

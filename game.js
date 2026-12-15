@@ -108,8 +108,12 @@ function frame(t) {
   let n = (t - last) * .06;
   if (Math.abs(n - 1) < .1) n = 1; // near 60Hz: exactly one step a frame, so walking never judders
   last = t;
+  deep = deepScene();
   draw();
-  applyEffects();
+  if (deep) drawDeep();
+  else { if (world3d) world3d.hide(); applyEffects(); }
+  document.body.classList.toggle('deep', deep);
+  document.body.classList.toggle('bars', deep && layers.includes(cineBars));
   due = Math.min(due + n, 5);
   runStep();
 }
@@ -123,11 +127,54 @@ function draw() {
   for (const l of layers) l();
   if (fade > 0) {
     ctx.globalAlpha = fade; ctx.fillStyle = fadeColor;
+    if (deep) ctx.globalCompositeOperation = 'destination-out'; // the landscape behind fades by itself
     ctx.fillRect(0, 0, 240, 160);
-    ctx.globalAlpha = 1;
+    ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
   }
 }
 
+// The 2.5D view (w3d.js) draws places and battles as a real landscape or room behind this canvas. Without it, or with View on Classic, everything is drawn here.
+const VIEW_KEY = 'wildrune-view', VIEWS = ['Classic', '2.5D', '2.5D high'];
+const world3d = typeof W3D === 'undefined' ? null : W3D;
+let deep = false, viewLevel = VIEWS[stored(VIEW_KEY)] ? +stored(VIEW_KEY) : 2;
+const deepScene = () => !!world3d && !world3d.failed && viewLevel > 0 && !!S && !!P && (view === drawWorld || view === drawBattle);
+const boxes = new WeakMap();
+function solidBox(pic) { // the drawn part of a picture: left, top, right, bottom
+  if (boxes.has(pic)) return boxes.get(pic);
+  const w = pic.width, a = pic.getContext('2d').getImageData(0, 0, w, pic.height).data;
+  let l = w, r = -1, t = pic.height, b = -1;
+  for (let i = 3; i < a.length; i += 4) if (a[i] > 100) { const x = (i >> 2) % w, y = (i >> 2) / w | 0; l = Math.min(l, x); r = Math.max(r, x); t = Math.min(t, y); b = Math.max(b, y); }
+  if (r < 0) return { l: 0, t: 0, r: w - 1, b: pic.height - 1 }; // still loading: ask again next time
+  const box = { l, t, r, b };
+  boxes.set(pic, box);
+  return box;
+}
+// A battle picture whose top left corner belongs at x, y on the game screen
+function battleCard(pic, x, y, side) { // the far side stands a little further off, so the HP panel leaves its feet free
+  const b = solidBox(pic), low = b.b + 1, far = y < 0, k = far ? .84 : 1, s = world3d.stand(ctx.canvas, x + 48, y + low - (far ? 8 : 0), 96 * k, 96 * k), drop = side?.drop ?? 0;
+  return { canvas: pic, ...s, x: s.x + (side?.dx ?? 0) * s.unit, lift: -((96 - low) * k + drop) * s.unit, white: side?.white ? 1 : 0, fire: side?.mon.line === 'fire' ? 1 : 0, foot: (b.r - b.l) / 96 * .42 * k, shadow: drop > 60 ? 0 : 1 };
+}
+const UPRIGHT = 1.2; // people are drawn a little taller, as the camera looks down on them
+function worldCards() {
+  const m = here(), cards = [], add = (pic, px, py, w, h, o = {}) => { const x = px / 16 + .5, z = py / 16 + .78; cards.push({ canvas: pic, x, z, w, h: h * UPRIGHT, ground: world3d.heightAt(S.map, x, z), ...o }); };
+  for (const p of [...npcs, P]) add(personSprite(p.look, p.dir, p.frame), p.px, p.py, 1.12, 1.12 * 21 / 16);
+  const lead = S.party.find(alive), pic = F && lead && !(F.x === P.x && F.y === P.y) && followerPic(lead, F.dir);
+  if (pic) {
+    const moving = F.px !== F.x * 16 || F.py !== F.y * 16, idle = tick % 260, hop = moving ? (tick >> 3) % 2 : idle < 12 ? Math.sin(idle / 12 * Math.PI) * 3 : 0;
+    add(pic, F.px, F.py, pic.width / 15, pic.height / 15, { lift: hop / 16, z: F.py / 16 + .74 });
+  }
+  if (m.boss && !S.flags[m.boss.flag]) { const b = monSprite(m.boss.line, 0); if (b) add(b, m.boss.x * 16, m.boss.y * 16, 3, 3, { lift: -(95 - solidBox(b).b) / 32 * UPRIGHT + .06 * Math.sin(tick / 40), fire: m.boss.line === 'fire' ? 1 : 0 }); }
+  return cards;
+}
+function drawDeep() {
+  effects?.hide();
+  const common = { hour: hour(), night: nightness(), dusk: duskness(), time: tick / 60, theme: S.map, calm: calm.matches, fade, fadeColor, quality: viewLevel };
+  if (view === drawWorld) return world3d.frame(ctx.canvas, { ...common, kind: 'world', target: [P.px / 16 + .5, P.py / 16 + .5], hole: [P.px / 16 + .5, P.py / 16 + .78], sprites: worldCards() });
+  const sprites = [], t = tick % 320, strike = B.weather === 'storm' && !calm.matches && (t < 3 || t > 7 && t < 10);
+  if (B.showTrainer && personPicture(B.trainer.id)) sprites.push(battleCard(personPicture(B.trainer.id), 136, -10));
+  for (const [side, x, y, back] of [[B.foe, 136, -10, false], [B.me, 12, 16, true]]) if (!side.hide) sprites.push(battleCard(monSprite(side.mon.line, side.mon.stage, back), x, y, side));
+  world3d.frame(ctx.canvas, { ...common, kind: 'battle', sprites, weather: B.weather, dim: B.dim, shake: calm.matches ? 0 : B.shake, flash: strike ? { c: '#ecf0ff', a: .4 } : B.flash?.a > .02 ? B.flash : null });
+}
 // Screen effects are optional: with fx.js missing or failing, the plain canvas is the game.
 let effects = typeof FX === 'undefined' ? null : FX, covered = -1; // covered = tick at which a full-screen list hid the scene
 function applyEffects() {
@@ -182,8 +229,10 @@ function pages(text) {
   while (lines.length) out.push(lines.splice(0, 3));
   return out;
 }
+// A window on the bottom strip. Over the landscape it floats clear of the screen's edges.
+function stripWindow(x, w) { if (deep) drawWindow(ctx, x || 3, 109, w - (x ? 0 : 3) - (x + w === 240 ? 3 : 0), 50); else drawWindow(ctx, x, 112, w, 48); }
 function drawBox(lines, chars = 999) {
-  drawWindow(ctx, 0, 112, 240, 48);
+  stripWindow(0, 240);
   lines.forEach((l, i) => { drawText(ctx, l.slice(0, Math.max(0, chars)), 9, 120 + i * 12); chars -= l.length; });
 }
 
@@ -225,6 +274,8 @@ const speak = (who, text) => say(text, false, who);
 
 // Returns the chosen index, or -1 for back. away = clicking beside the menu goes back. Items are a label or [label, right-hand label]. info(index, top) draws extras.
 async function choose(items, { x = 0, y = 0, w = 84, dy = 12, cols = 1, rows = 99, h, at = 0, back = true, away = back, info } = {}) {
+  const strip = y === 112;
+  if (deep && strip) { y -= 2; if (!x) { x = 3; w -= 3; } } // keeps the list inside the floating window
   const n = items.length, cw = (w - 8) / cols;
   let i = clamp(at, 0, n - 1), top = 0;
   rows = Math.min(rows, Math.ceil(n / cols));
@@ -236,7 +287,7 @@ async function choose(items, { x = 0, y = 0, w = 84, dy = 12, cols = 1, rows = 9
   return layer(() => {
     const row = Math.floor(i / cols);
     top = clamp(top, row - rows + 1, row);
-    drawWindow(ctx, x, y, w, h);
+    strip ? stripWindow(x - (deep && x === 3 ? 3 : 0), w + (deep && x === 3 ? 3 : 0)) : drawWindow(ctx, x, y, w, h);
     for (let k = top * cols; k < Math.min(n, (top + rows) * cols); k++) {
       const [label, right] = [items[k]].flat(), tx = x + 5 + k % cols * cw;
       const ty = y + 4 + (Math.floor(k / cols) - top) * dy + Math.floor((Math.min(dy, 20) - 8) / 2);
@@ -538,6 +589,11 @@ function drawFollower() {
 }
 
 function drawWorld() {
+  if (deep) { // only the marks above people's heads are left to draw
+    ctx.clearRect(0, 0, 240, 160);
+    for (const p of npcs) if (p.alert) { const s = world3d.screen([p.px / 16 + .5, 2.1, p.py / 16 + .78]), x = Math.round(s.x) - 8, y = Math.round(s.y) - 18; drawWindow(ctx, x, y, 16, 18); drawText(ctx, '!', x + 7, y + 5, '#d02818', null); }
+    return;
+  }
   const m = here(), [cx, cy] = camera();
   const x0 = Math.max(0, cx >> 4), x1 = Math.min(m.rows[0].length - 1, (cx + 239) >> 4), y0 = Math.max(0, cy >> 4), y1 = (cy + 159) >> 4;
   ctx.fillStyle = '#000'; ctx.fillRect(0, 0, 240, 160);
@@ -614,8 +670,17 @@ function findPath(done) {
 
 // What a click on the map means: { menu }, or done(x, y) for where to walk plus, for a person or sign, the target to use there.
 function aim(spot) {
-  const [cx, cy] = camera(), x = spot.x + cx, y = spot.y + cy, tx = Math.floor(x / 16), ty = Math.floor(y / 16);
-  const over = p => x >= p.px && x < p.px + 16 && y >= p.py - 7 && y < p.py + 16;
+  const [cx, cy] = camera();
+  let x = spot.x + cx, y = spot.y + cy, over = p => x >= p.px && x < p.px + 16 && y >= p.py - 7 && y < p.py + 16;
+  if (deep) {
+    const at = (a, h, b) => world3d.screen([a, h, b]), ground = world3d.onPlane(spot.x, spot.y, 1, 0);
+    x = ground[0] * 16; y = ground[2] * 16;
+    over = p => { const l = at(p.px / 16, 0, p.py / 16 + .78), r = at(p.px / 16 + 1, 1.6, p.py / 16 + .78); return spot.x >= l.x && spot.x < r.x && spot.y >= r.y && spot.y < l.y + 2; };
+    const front = (z, l, r, top) => { const h = world3d.onPlane(spot.x, spot.y, 2, z); return h[0] >= l && h[0] < r && h[1] >= 0 && h[1] < top; }; // things that stand up hide the ground behind them
+    const b = here().buildings?.find(b => front(b.y + 3.1, b.x, b.x + 5, 2.6)), sign = Object.keys(here().signs ?? {}).map(k => k.split(',').map(Number)).find(([a, c]) => front(c + .5, a, a + 1, 1.1));
+    if (sign) { x = sign[0] * 16 + 8; y = sign[1] * 16 + 8; } else if (b) { x = b.x * 16 + 40; y = b.y * 16 + 56; }
+  }
+  const tx = Math.floor(x / 16), ty = Math.floor(y / 16);
   const target = npcs.find(over) ?? (here().signs?.[tx + ',' + ty] ? { x: tx, y: ty } : null);
   if (target) return { target, done: (a, b) => Math.abs(a - target.x) + Math.abs(b - target.y) === 1 && !warpAt(a, b) };
   if (over(P)) return { menu: true };
@@ -902,7 +967,7 @@ const TEXT_SPEEDS = [['Slow', 1], ['Normal', 2], ['Fast', 4], ['Instant', 999]],
 let textSpeed = [0, 1, 2, 3].includes(+stored(TEXT_KEY)) && stored(TEXT_KEY) !== null ? +stored(TEXT_KEY) : 1;
 async function settings(x = 62, y = 30) {
   for (let i = 0; ;) {
-    const rows = [['Sound', LEVELS[soundLevel()]], ...(effects ? [['Effects', effects.levels[effects.level]]] : []), ['Text', TEXT_SPEEDS[textSpeed][0]], 'Back'];
+    const rows = [['Sound', LEVELS[soundLevel()]], ...(effects ? [['Effects', effects.levels[effects.level]]] : []), ...(world3d && !world3d.failed ? [['View', VIEWS[viewLevel]]] : []), ['Text', TEXT_SPEEDS[textSpeed][0]], 'Back'];
     i = await choose(rows, { x, y, w: 104, at: i });
     const name = rows[i]?.[0], sub = { x: x + 24, y: y + 12 };
     if (name === 'Sound') {
@@ -913,6 +978,12 @@ async function settings(x = 62, y = 30) {
       if (level >= 0) {
         effects.setLevel(level);
         try { localStorage.setItem(FX_KEY, String(level)); } catch { /* remembered for this visit only */ }
+      }
+    } else if (name === 'View') {
+      const v = await choose(VIEWS, { ...sub, at: viewLevel });
+      if (v >= 0) {
+        viewLevel = v;
+        try { localStorage.setItem(VIEW_KEY, String(v)); } catch { /* remembered for this visit only */ }
       }
     } else if (name === 'Text') {
       const s = await choose(TEXT_SPEEDS.map(t => t[0]), { ...sub, at: textSpeed });
@@ -957,16 +1028,16 @@ function drawSide(side, x, y, back) {
 }
 function drawInfo(side, x, y, own) {
   if (side.hide) return;
-  const max = stat(side.mon, 'hp'), lv = 'Lv' + side.mon.level, barY = y + (own ? 15 : 19);
-  drawWindow(ctx, x, y, 104, own ? 32 : 30);
+  const max = stat(side.mon, 'hp'), lv = 'Lv' + side.mon.level, more = own && deep ? 4 : 0, barY = y + (own ? 15 + more / 2 : 19); // more: taller over the landscape, where there is room
+  drawWindow(ctx, x, y, 104, own ? 32 + more : 30);
   drawText(ctx, monName(side.mon), x + 7, y + 5);
   drawText(ctx, lv, x + 97 - textWidth(lv), y + 5);
   drawText(ctx, 'HP', x + 7, barY - 2, '#a06820', null);
   bar(x + 24, barY, 72, side.hp / max, hpColor(side.hp / max));
   if (!own) return;
   const hp = `${Math.ceil(side.hp)}/${max}`;
-  drawText(ctx, hp, x + 97 - textWidth(hp), y + 18);
-  bar(x + 8, y + 27, 88, side.xp, '#3890d8', 1);
+  drawText(ctx, hp, x + 97 - textWidth(hp), y + 18 + more);
+  bar(x + 8, y + 27 + more, 88, side.xp, '#3890d8', 1);
 }
 // The battle scene is built from the zone's own map tiles, so a fight looks like the place you walked in.
 const scenes = {};
@@ -1024,6 +1095,12 @@ function drawWeather() {
   if (storm && !calm.matches && (t < 3 || t > 7 && t < 10)) { ctx.fillStyle = 'rgba(236,240,255,.4)'; ctx.fillRect(0, 0, 240, 112); }
 }
 function drawBattle() {
+  if (deep) { // w3d.js draws the field, the Runekin and the weather
+    ctx.clearRect(0, 0, 240, 160);
+    if (B.chains) drawChains();
+    drawParts();
+    return drawBattlePanels();
+  }
   ctx.save();
   if (B.shake > 0) ctx.translate(tick % 4 < 2 ? 2 : -2, tick % 6 < 3 ? 1 : 0);
   ctx.drawImage(scenes[S.map] ??= battleScene(S.map), 0, 0);
@@ -1036,10 +1113,13 @@ function drawBattle() {
   drawParts();
   ctx.restore();
   if (B.weather) drawWeather();
+  drawBattlePanels();
+}
+function drawBattlePanels() {
   drawInfo(B.foe, 8, 10, false);
-  drawInfo(B.me, 130, 79, true);
+  drawInfo(B.me, 130, deep ? 72 : 79, true);
   if (B.rune) drawRune(ctx, Math.round(B.rune.x), Math.round(B.rune.y), B.rune.open);
-  drawWindow(ctx, 0, 112, 240, 48);
+  stripWindow(0, 240);
 }
 
 async function sendOut(side, text) {
@@ -1213,7 +1293,7 @@ function drawParts() {
     }
   }
   ctx.globalAlpha = 1; ctx.lineWidth = 1;
-  if (B.flash?.a > .02) { ctx.globalAlpha = B.flash.a; ctx.fillStyle = B.flash.c; ctx.fillRect(0, 0, 240, 112); ctx.globalAlpha = 1; }
+  if (B.flash?.a > .02 && !deep) { ctx.globalAlpha = B.flash.a; ctx.fillStyle = B.flash.c; ctx.fillRect(0, 0, 240, 112); ctx.globalAlpha = 1; }
 }
 
 async function attack(att, def, id) {
@@ -1392,7 +1472,7 @@ async function pickFighter(back) {
 async function pickMove(mon) {
   const i = await choose(mon.moves.map(m => MOVES[m.id].name), { y: 112, w: 112, h: 48, dy: 10, at: B.me.lastMove, info: k => {
     const m = mon.moves[k], move = MOVES[m.id], eff = effect(m.id, B.foe.mon);
-    drawWindow(ctx, 112, 112, 128, 48);
+    stripWindow(112, 128);
     drawText(ctx, typeName(move.type), 120, 119, TYPE_COLOR[move.type]);
     drawText(ctx, `PP ${m.pp}/${move.pp}`, 120, 131, m.pp ? undefined : '#c83828');
     const [text, color] = !move.power ? [move.info, '#4858a0'] : eff > 1 ? ['Strong against foe', '#288038'] : eff < 1 ? ['Weak against foe', '#c83828'] : ['Normal damage'];
@@ -1794,6 +1874,7 @@ function resize() {
   const scale = Math.max(1, Math.min(innerWidth / 240, room / 160));
   c.style.width = 240 * scale + 'px';
   c.style.height = 160 * scale + 'px';
+  document.body.style.setProperty('--screen-h', c.style.height);
 }
 
 if (typeof document !== 'undefined') {
