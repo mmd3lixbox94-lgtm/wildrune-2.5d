@@ -28,7 +28,7 @@ const bust = (id, c) => {
   for (let y = top; y < top + 20; y++) for (let x = 0; x < 96; x++) if (at(x, y)) { l = Math.min(l, x); r = Math.max(r, x); }
   const b = busts[id], g = b.getContext('2d');
   g.imageSmoothingEnabled = false;
-  g.drawImage(c, Math.round((l + r) / 2) - 16, Math.max(0, top - 1), 32, 32, 0, 0, 64, 64);
+  g.drawImage(c, Math.round((l + r) / 2) - 22, Math.max(0, top - 1), 44, 44, 0, 0, 64, 64); // 44 px of the figure: zoomed out from the old 32
 };
 for (const [id, src] of Object.entries(PEOPLE)) { busts[id] = makeCanvas(64, 64); pics['person ' + id] = load(src, c => bust(id, c)); }
 

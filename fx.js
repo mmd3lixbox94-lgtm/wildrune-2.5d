@@ -246,6 +246,8 @@ function fit(canvas) {
   return true;
 }
 
+// The sun shafts show for about 40 s every 2 minutes and fade in and out, so they feel like the sun coming out from the clouds.
+const sunUp = tick => { const s = tick % 7200 / 7200, ease = t => Math.min(1, Math.max(0, t)) ** 2 * (3 - 2 * Math.min(1, Math.max(0, t))); return ease(s / .06) * (1 - ease((s - .28) / .06)); };
 let edges;
 function render(canvas, info) {
   if (!out) { edges = windowEdges(); start(canvas); }
@@ -256,6 +258,7 @@ function render(canvas, info) {
   const values = { time: [still.matches ? 0 : info.tick / 60], size: [out.width, out.height], leftEdge: edges[0], rightEdge: edges[1] };
   let i = 0;
   for (const key in SHAPE) values[key] = now.slice(i, i += SHAPE[key]);
+  values.tone[3] *= sunUp(info.tick) * (1 - (info.night ?? 0));
   values.spots = new Float32Array(LIGHTS * 4).fill(1);
   values.colors = new Float32Array(LIGHTS * 3);
   (info.lights ?? []).slice(0, LIGHTS).forEach((l, n) => {

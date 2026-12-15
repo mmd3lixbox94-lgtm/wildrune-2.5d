@@ -153,7 +153,7 @@ const MAPS = {
       { id: 'fisher', x: 19, y: 33, dir: 'left', look: person('#383838', '#4878b0', '#586068', '#c8b070'), lines: ['No bites. But I saw frilly pink gills in Echo Cave once.'] },
       { id: 'guard', x: 24, y: 5, dir: 'left', look: person('#484040', '#4860a0', '#384058', '#384878'), lines: ['Route 1 is long. Stock up at the REST HOUSE first.'] }] },
 
-  route: { name: 'Route 1', wild: { tile: 'w', rate: .1, levels: [3, 5], lines: ['storm', 'storm', 'storm', 'leaf', 'leaf', 'beetle', 'beetle', 'fire'] }, rows: [
+  route: { name: 'Route 1', wild: { tile: 'w', rate: .1, levels: [3, 5], night: ['storm', 'storm', 'storm', 'gecko', 'gecko', 'beetle', 'leaf'], lines: ['storm', 'storm', 'storm', 'leaf', 'leaf', 'beetle', 'beetle', 'fire'] }, rows: [
     'TTTTTTTTTTTT#####################TTTTTTTTTTT',
     'TTTTTTTTTTTT##########C##########TTTTTTTTTTT',
     'TT.m....mm.g....#####.pp.#####ggg.....l.g.TT',

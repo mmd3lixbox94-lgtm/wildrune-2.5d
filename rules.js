@@ -50,6 +50,9 @@ const newSide = mon => ({ mon, atk: 0, def: 0 });
 const boosted = (side, key) => stat(side.mon, key) * (side[key] >= 0 ? (2 + side[key]) / 2 : 2 / (2 - side[key]));
 const effect = (moveId, target) => CHART[MOVES[moveId].type][monType(target)] ?? 1;
 
+// Battle weather: some move types hit harder or softer while it lasts. null = clear skies.
+let weather = null;
+const WEATHER = { rain: { water: 1.3, fire: .7 }, storm: { storm: 1.3, water: 1.1 }, sun: { fire: 1.3, leaf: 1.1, water: .8 } };
 function damage(att, def, moveId, rng = Math.random) {
   const move = MOVES[moveId], eff = effect(moveId, def.mon), crit = rng() < 1 / 16;
   let n = (2 * att.mon.level / 5 + 2) * move.power * boosted(att, 'atk') / boosted(def, 'def') / 50 + 2;
@@ -59,7 +62,7 @@ function damage(att, def, moveId, rng = Math.random) {
     if (ability === 'stand' && att.mon.hp <= stat(att.mon, 'hp') / 3) n *= 1.5;
   }
   if (eff > 1 && LINES[def.mon.line].ability === 'hide') n *= .75;
-  n *= eff * (crit ? 1.5 : 1) * (.85 + .15 * rng());
+  n *= eff * (crit ? 1.5 : 1) * (.85 + .15 * rng()) * (WEATHER[weather]?.[move.type] ?? 1);
   return { n: Math.max(1, Math.floor(n)), eff, crit };
 }
 

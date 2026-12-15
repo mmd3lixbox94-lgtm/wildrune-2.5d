@@ -185,7 +185,23 @@ const TRACKS = {
     mel: '1 - - 1 5 - 4 -|3 - 2 - 1 - 7_ -|1 - - 1 6 - 5 -|3 - - - . . 3 -|4 - - 4 1+ - 7 -|6 - 4 - 1 - 4 -|2+ - 1+ - 7 - 5 -|2 - 4 - 5 - 7 -',
     bass: '11111158', arp: true, drums: 'kkshkkst' },
 };
-TRACKS.evolve = TRACKS.professor;
+Object.assign(TRACKS, {
+  // Ignarok arrives: fast, pounding timpani, low brass and a screaming lead
+  ignarok: { bpm: 152, root: 50, scale: 'harm', chords: [1, 1, 6, 5, 1, 1, 4, 5], lead: 'sawtooth', echo: .25, leadCut: 2800,
+    mel: '1+ - - 7 1+ - 5 -|6 - 5 - 3 - 5 -|1+ - - 7 1+ - 3+ -|2+ - - - 7 - - -|5+ - 4+ 3+ 2+ - 1+ -|7 - 6 - 5 - 3 -|4 - 6 - 1+ - 3+ -|2+ - 7 - 5 - 7 -',
+    bass: '11111111', pad: true, arp: true, drums: 'tkskttsk' },
+  // evolution, before: a heartbeat under a slow climb, holding its breath
+  evolve: { bpm: 96, root: 57, scale: 'harm', chords: [1, 1, 4, 4, 6, 6, 5, 5], lead: 'triangle', echo: .45,
+    mel: '1 - - - 2 - - -|3 - - - 4 - - -|4 - - - 5 - - -|6 - - - 7 - - -|1+ - - - 7 - - -|6 - - - 5 - - -|5 - 6 - 7 - 1+ -|2+ - - - 7 - - -',
+    bass: '11111111', pad: true, drums: 'k..k....' },
+  // evolution, after: a bright fanfare
+  evolved: { bpm: 140, root: 62, scale: 'major', chords: [1, 4, 5, 1, 6, 4, 5, 1], lead: 'pulse25', echo: .2,
+    mel: '5 . 5 . 5 - 1+ -|1+ - 2+ - 3+ - - -|4+ - 3+ - 2+ - 1+ -|2+ - - - 5 - - -|6 - 5 - 4 - 6 -|1+ - 7 - 6 - 4 -|5 - 7 - 2+ - 4+ -|3+ - - - 1+ - - -',
+    bass: '1.5.8.5.', arp: true, pad: true, drums: 'kshskshs' },
+});
+// the moment it evolves: a big bright chord over a deep boom
+SFX.fanfare = [[262, 'triangle', .9], [523, 'sawtooth', .45], [659, 'sawtooth', .38], [784, 'sawtooth', .38], [1047, 'pulse', .25], [131, 'triangle', .9]]
+  .map(([f, wave, vol]) => [wave === 'pulse' ? 'square' : wave, [f, f * 1.003], 1.8, vol, 0]);
 for (const t of Object.values(TRACKS)) t.bars ||= t.mel.split('|').map(b => b.trim().split(/\s+/));
 const ZONE_TRACK = { town: 'town', route: 'route', cave: 'cave', gym: 'gym' }; // other maps are indoors
 

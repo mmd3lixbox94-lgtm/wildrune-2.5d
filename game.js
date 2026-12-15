@@ -89,6 +89,7 @@ const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
 function runStep() {
   if (due < 1) return;
   due--; tick++;
+  if (S && view === drawWorld) S.time = (S.time ?? START_HOUR * HOUR) + 1;
   now = pressed; pressed = '';
   click = clicked; clicked = null;
   wander(view === drawWorld && !layers.length && !fade && !busy);
@@ -129,7 +130,7 @@ function applyEffects() {
   if (!effects) return;
   const scene = !S || covered === tick ? 'menu' : view === drawWorld ? 'world' : view === drawBattle ? 'battle' : 'cinematic';
   try {
-    effects.apply(ctx.canvas, { scene, theme: S?.map ?? 'town', tick, lights: scene === 'world' ? worldLights() : scene === 'battle' ? battleLights() : [] });
+    effects.apply(ctx.canvas, { scene, theme: S?.map ?? 'town', tick, night: S && P && outdoors() ? nightness() : 0, lights: scene === 'world' ? worldLights() : scene === 'battle' ? battleLights() : [] });
   } catch (e) {
     console.warn('Effects turned off:', e.message);
     try { effects.setLevel(0); } catch { /* nothing more to switch off */ }
@@ -270,10 +271,16 @@ async function ask(text, options = ['Yes', 'No'], who = null) {
 const alive = m => m.hp > 0;
 const typeName = t => t[0].toUpperCase() + t.slice(1);
 const hpColor = part => part > .5 ? '#48b850' : part > .2 ? '#e0a820' : '#d84030';
+// A rounded dark track with a glossy fill: a light line on top, a darker one below.
 function bar(x, y, w, part, color, h = 3) {
-  ctx.fillStyle = '#484850'; ctx.fillRect(x - 1, y - 1, w + 2, h + 2);
-  ctx.fillStyle = '#d0d0c8'; ctx.fillRect(x, y, w, h);
-  ctx.fillStyle = color; ctx.fillRect(x, y, part > 0 ? Math.max(1, Math.round(w * part)) : 0, h);
+  const r = (c, a, b, i, j) => { ctx.fillStyle = c; ctx.fillRect(x + a, y + b, i, j); }, fill = part > 0 ? Math.max(1, Math.round(w * part)) : 0;
+  const shade = k => '#' + [1, 3, 5].map(i => Math.round(Math.min(255, Math.max(0, parseInt(color.slice(i, i + 2), 16) * k + (k > 1 ? 40 : 0)))).toString(16).padStart(2, '0')).join('');
+  r('#1e2238', 0, -1, w, h + 2); r('#1e2238', -1, 0, w + 2, h);
+  r('#4a4458', 0, 0, w, h); r('#5c566a', 0, 0, w, 1);
+  if (!fill) return;
+  r(color, 0, 0, fill, h);
+  r(shade(1.15), 0, 0, fill, 1);
+  if (h > 2) r(shade(.72), 0, h - 1, fill, 1);
 }
 
 function drawMon(mon) {
@@ -419,6 +426,7 @@ const place = (who, x, y, dir) => Object.assign(who, { x, y, dir, px: x * 16, py
 function enterMap(map, x, y, dir) {
   S.map = map;
   P = place({ look: PLAYER_LOOK }, x, y, dir);
+  F = { x, y, px: P.px, py: P.py, dir }; // tucked under the player until the first step
   npcs = here().npcs.map(n => place({ ...n, home: n, left: 0 }, n.x, n.y, n.dir));
   busy = false;
   const n = npcAt(x, y); // they were out walking when the player took their place
@@ -455,6 +463,64 @@ function camera() {
   return [W <= 240 ? (W - 240) / 2 : clamp(Math.round(P.px) - 112, 0, W - 240), H <= 160 ? (H - 160) / 2 : clamp(Math.round(P.py) - 72, 0, H - 160)];
 }
 
+// Day and night: one game hour is one real minute, so a whole day takes 24 minutes. The time is saved with the game.
+const HOUR = 3600, START_HOUR = 9;
+const hour = () => ((S?.time ?? START_HOUR * HOUR) % (24 * HOUR)) / HOUR;
+// 0 by day, 1 at night, easing through dusk (18 to 21) and dawn (5 to 7)
+function nightness() { const h = hour(); return h >= 21 || h < 5 ? 1 : h >= 18 ? (h - 18) / 3 : h < 7 ? 1 - (h - 5) / 2 : 0; }
+const outdoors = (m = here()) => !m.dark && !m.rows.some(r => r.includes('W'));
+function drawSky(night, dusk, height) { // night blue over everything outdoors, a warm glow at dusk
+  if (dusk > 0) { ctx.fillStyle = `rgba(250,120,60,${(.16 * dusk).toFixed(3)})`; ctx.fillRect(0, 0, 240, height); }
+  if (night > 0) { ctx.fillStyle = `rgba(12,16,56,${(.68 * night).toFixed(3)})`; ctx.fillRect(0, 0, 240, height); }
+}
+const duskness = () => { const h = hour(); return h >= 16.5 && h < 20.5 ? Math.sin((h - 16.5) / 4 * Math.PI) : 0; };
+
+// The lead Runekin walks one tile behind the player. Its small sprite is its battle picture shrunk down, so it is clearly the same Runekin.
+let F = null; // { x, y, px, py, dir, steps }
+const tiny = {};
+function followerPic(mon, dir) {
+  const key = mon.line + mon.stage + dir;
+  if (tiny[key]) return tiny[key];
+  const src = monSprite(mon.line, mon.stage, dir === 'up');
+  if (!src) return null;
+  const a = src.getContext('2d').getImageData(0, 0, src.width, src.height).data, sw = src.width, solid = (x, y) => a[(y * sw + x) * 4 + 3] > 100;
+  let l = sw, r = -1, t = sw, b = -1;
+  for (let y = 0; y < src.height; y++) for (let x = 0; x < sw; x++) if (solid(x, y)) { l = Math.min(l, x); r = Math.max(r, x); t = Math.min(t, y); b = Math.max(b, y); }
+  if (r < 0) return null; // its picture is still loading
+  const s = Math.min((13 + mon.stage * 2) / (b - t + 1), 19 / (r - l + 1)), w = Math.max(1, Math.round((r - l + 1) * s)), h = Math.max(1, Math.round((b - t + 1) * s)), W2 = w + 2, H2 = h + 2;
+  const c = makeCanvas(W2, H2), g = c.getContext('2d'), img = g.createImageData(W2, H2), on = new Uint8Array(W2 * H2);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    let n = 0, all = 0;
+    for (let yy = Math.floor(t + y / s); yy < Math.ceil(t + (y + 1) / s); yy++) for (let xx = Math.floor(l + x / s); xx < Math.ceil(l + (x + 1) / s); xx++) { all++; if (solid(xx, yy)) n++; }
+    if (n * 2 < all) continue; // mostly empty under this pixel
+    const cx = Math.min(r, Math.floor(l + (x + .5) / s)), cy = Math.min(b, Math.floor(t + (y + .5) / s)), i = (cy * sw + cx) * 4, o = (y + 1) * W2 + x + 1;
+    on[o] = 1; img.data.set(solid(cx, cy) ? [a[i], a[i + 1], a[i + 2], 255] : [40, 32, 56, 255], o * 4);
+  }
+  for (let y = 0; y < H2; y++) for (let x = 0; x < W2; x++) { // a dark outline keeps it readable this small
+    const o = y * W2 + x;
+    if (!on[o] && [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dy]) => x + dx >= 0 && x + dx < W2 && y + dy >= 0 && y + dy < H2 && on[(y + dy) * W2 + x + dx])) img.data.set([26, 20, 40, 255], o * 4);
+  }
+  g.putImageData(img, 0, 0);
+  if (dir !== 'right') return tiny[key] = c;
+  const m = makeCanvas(W2, H2), mg = m.getContext('2d');
+  mg.translate(W2, 0); mg.scale(-1, 1); mg.drawImage(c, 0, 0);
+  return tiny[key] = m;
+}
+function drawFollower() {
+  const lead = S.party.find(alive);
+  if (!F || !lead || (F.x === P.x && F.y === P.y)) return;
+  const pic = followerPic(lead, F.dir);
+  if (!pic) return;
+  const moving = F.px !== F.at?.[0] || F.py !== F.at?.[1];
+  F.at = [F.px, F.py];
+  const idle = tick % 260, hop = moving ? (tick >> 3) % 2 : idle < 12 ? Math.round(Math.sin(idle / 12 * Math.PI) * 3) : 0; // trots while walking, now and then a happy hop
+  const x = Math.round(F.px) + 8 - (pic.width >> 1), y = Math.round(F.py) + 15 - pic.height - hop;
+  ctx.fillStyle = 'rgba(20,16,40,.3)';
+  for (let k = -1; k <= 1; k++) ctx.fillRect(Math.round(F.px) + 8 - (pic.width >> 2) + Math.abs(k), Math.round(F.py) + 14 + k, (pic.width >> 1) - 2 * Math.abs(k), 1);
+  ctx.drawImage(pic, x, y);
+  if (tileAt(F.x, F.y) === 'w') drawGrassFront(ctx, F.x * 16, F.y * 16);
+}
+
 function drawWorld() {
   const m = here(), [cx, cy] = camera();
   const x0 = Math.max(0, cx >> 4), x1 = Math.min(m.rows[0].length - 1, (cx + 239) >> 4), y0 = Math.max(0, cy >> 4), y1 = (cy + 159) >> 4;
@@ -466,6 +532,7 @@ function drawWorld() {
   for (let y = y0; y <= y1 + 4; y++) {
     for (const b of m.buildings ?? []) if (b.y + 3 === y) drawBuilding(ctx, b, b.x * 16, b.y * 16);
     if (typeof drawFeature === 'function') for (const v of m.features ?? []) if (v.y + (v.type === 'fountain' ? 2 : 1) === y) drawFeature(ctx, v, v.x * 16, v.y * 16, tick);
+    if (F && Math.ceil(F.py / 16) === y) drawFollower();
     for (const p of [...npcs, P]) if (Math.ceil(p.py / 16) === y) {
       const px = Math.round(p.px), py = Math.round(p.py);
       ctx.drawImage(personSprite(p.look, p.dir, p.frame), px, py - 7);
@@ -479,6 +546,7 @@ function drawWorld() {
   }
   ctx.restore();
   if (typeof drawAmbient === 'function') drawAmbient(ctx, S.map, tick, cx, cy);
+  if (outdoors(m)) drawSky(nightness(), duskness(), 160);
   if (m.dark && !effects?.level) { // the effects light the cave themselves
     const mid = Math.round(P.px) - cx + 8, eye = Math.round(P.py) - cy + 4;
     ctx.fillStyle = 'rgba(8,8,28,.3)';
@@ -493,9 +561,12 @@ function drawWorld() {
 async function walk(who, dir, frames) {
   const [dx, dy] = DIRS[dir], fx = who.px, fy = who.py;
   let key = '', spot = null;
+  const trail = who === P && F ? [F.px, F.py, fx, fy] : null; // the follower steps into the tile the player leaves
+  if (trail) { if (F.x !== who.x || F.y !== who.y) F.dir = fx > F.px ? 'right' : fx < F.px ? 'left' : fy < F.py ? 'up' : 'down'; F.x = who.x; F.y = who.y; }
   who.dir = dir; who.x += dx; who.y += dy; who.foot ^= 1;
   for (let i = 1; i <= frames; i++) {
     who.px = fx + dx * 16 * i / frames; who.py = fy + dy * 16 * i / frames;
+    if (trail) { F.px = trail[0] + (trail[2] - trail[0]) * i / frames; F.py = trail[1] + (trail[3] - trail[1]) * i / frames; }
     who.frame = i <= frames / 2 ? 1 + who.foot : 0;
     await step();
     key = now || key; spot = click || spot;
@@ -600,7 +671,7 @@ async function arrive(warp) {
   else if (wild && tileAt(P.x, P.y) === wild.tile && Math.random() < wild.rate) {
     const [lo, hi] = wild.levels;
     P.frame = 0;
-    await fight([makeMon(pick(wild.lines), lo + Math.floor(Math.random() * (hi - lo + 1)))]);
+    await fight([makeMon(pick(wild.night && nightness() > .5 ? wild.night : wild.lines), lo + Math.floor(Math.random() * (hi - lo + 1)))]);
     return true;
   }
 }
@@ -797,11 +868,62 @@ function drawInfo(side, x, y, own) {
   drawText(ctx, hp, x + 97 - textWidth(hp), y + 18);
   bar(x + 8, y + 27, 88, side.xp, '#3890d8', 1);
 }
+// The battle scene is built from the zone's own map tiles, so a fight looks like the place you walked in.
+const scenes = {};
+function battleScene(theme) {
+  const m = MAPS[theme] ?? MAPS.route, c = makeCanvas(240, 112), g = c.getContext('2d'), wild = m.wild?.tile;
+  drawBattleBack(g, theme);
+  if (!m.dark && theme !== 'gym' && !outdoors(m)) return c; // indoors keeps the plain room
+  if (outdoors(m)) for (let i = 0; i < 19; i++) drawObject(g, 'T', i * 14 - 10 + i * 7 % 5, 30 + i * 5 % 7, theme, 0); // a tree line on the horizon
+  const good = m.dark ? '_mycoy' : theme === 'gym' ? 'f' : 'w.,glmyb';
+  let best = [0, 0], top = -1e9; // the piece of this map with the most open ground; the wild tile counts double
+  for (let y = 0; y + 4 <= m.rows.length; y++) for (let x = 0; x + 15 <= m.rows[0].length; x++) {
+    let n = 0;
+    for (let j = 0; j < 4; j++) for (let i = 0; i < 15; i++) { const t = m.rows[y + j][x + i]; n += t === wild ? 2 : good.includes(t) ? 1 : -4; }
+    if (n > top) { top = n; best = [x, y]; }
+  }
+  g.save(); g.translate(-best[0] * 16, 48 - best[1] * 16);
+  const each = fn => { for (let j = 0; j < 5; j++) for (let i = 0; i < 15; i++) { const t = m.rows[best[1] + j]?.[best[0] + i]; if (t) fn(t, (best[0] + i) * 16, (best[1] + j) * 16); } };
+  each((t, x, y) => drawGround(g, t, x, y, 0, theme));
+  each((t, x, y) => drawObject(g, t, x, y, theme, 0));
+  g.restore();
+  g.fillStyle = 'rgba(20,16,40,.3)'; // a soft ground shadow under each Runekin
+  for (const [x, y, rx, ry] of [[184, 76, 44, 9], [60, 108, 58, 12]]) for (let k = -ry; k <= ry; k++) { const half = Math.round(rx * Math.sqrt(1 - (k / ry) ** 2)); g.fillRect(x - half, y + k, half * 2, 1); }
+  return c;
+}
+const WEATHER_SAYS = { rain: 'Rain is falling! Water moves are stronger, fire moves weaker.', storm: 'A storm is raging! Storm moves are stronger.', sun: 'The sun is blazing! Fire moves are stronger.' };
+function pickWeather() {
+  if (!outdoors()) return null;
+  const r = Math.random();
+  return r < .14 ? 'rain' : r < .24 ? 'storm' : r < .36 && nightness() < .5 ? 'sun' : null;
+}
+const calm = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : { matches: false };
+function drawWeather() {
+  const w = B.weather;
+  if (w === 'sun') {
+    ctx.fillStyle = 'rgba(255,196,110,.1)'; ctx.fillRect(0, 0, 240, 112);
+    for (let i = 0; i < 12; i++) { ctx.fillStyle = `rgba(255,244,190,${(.35 + .3 * Math.sin(tick / 20 + i)).toFixed(2)})`; ctx.fillRect(Math.round((i * 53 + tick * .3) % 240), Math.round((i * 29 + Math.sin(tick / 30 + i) * 6 + 106) % 106), 1, 1); }
+    return;
+  }
+  if (!w) return;
+  const storm = w === 'storm', speed = storm ? 6 : 4;
+  ctx.fillStyle = storm ? 'rgba(14,16,44,.5)' : 'rgba(34,52,90,.26)'; ctx.fillRect(0, 0, 240, 112);
+  ctx.fillStyle = 'rgba(206,222,255,.6)';
+  for (let i = 0; i < (storm ? 70 : 44); i++) { // slanted streaks, and a tiny splash where each lands
+    const x = (i * 97 + tick * speed * .5) % 260 - 10, y = (i * 61 + tick * speed) % 124 - 12;
+    for (let k = 0; k < 4; k++) ctx.fillRect(Math.round(x - k * .5), Math.round(y + k), 1, 1);
+    if (y > 100) ctx.fillRect(Math.round(x) - 1, 108, 3, 1);
+  }
+  const t = tick % 320; // lightning now and then
+  if (storm && !calm.matches && (t < 3 || t > 7 && t < 10)) { ctx.fillStyle = 'rgba(236,240,255,.4)'; ctx.fillRect(0, 0, 240, 112); }
+}
 function drawBattle() {
-  drawBattleBack(ctx, S.map);
+  ctx.drawImage(scenes[S.map] ??= battleScene(S.map), 0, 0);
+  if (outdoors()) drawSky(nightness() * .8, duskness(), 112);
   if (B.showTrainer) ctx.drawImage(personPicture(B.trainer.id) || personSprite(B.trainer.look, 'down', 0), 136, -10);
   drawSide(B.foe, 136, -10, false);
   drawSide(B.me, 12, 24 + B.me.mon.stage * 5, true); // the biggest ones stand closer to the camera
+  if (B.weather) drawWeather();
   drawInfo(B.foe, 8, 10, false);
   drawInfo(B.me, 130, 79, true);
   if (B.rune) drawRune(ctx, Math.round(B.rune.x), Math.round(B.rune.y), B.rune.open);
@@ -990,6 +1112,7 @@ async function battle(foes) {
   if (trainer) { await tell(`${trainer.name} wants to battle!`); B.showTrainer = false; }
   await foeEnters();
   await switchIn(B.me.mon);
+  if (B.weather) await tell(WEATHER_SAYS[B.weather]);
   for (let f = 0; ;) {
     const { move, end } = await playerTurn();
     if (end) return end;
@@ -1019,13 +1142,15 @@ async function battle(foes) {
 
 // Runs a whole battle with its transitions. Returns false if the player lost.
 async function fight(foes, trainer = null) {
-  B = { trainer, showTrainer: !!trainer, me: sideOf(S.party.find(alive)), foe: sideOf(foes[0]), rune: null };
+  B = { trainer, showTrainer: !!trainer, me: sideOf(S.party.find(alive)), foe: sideOf(foes[0]), rune: null, weather: pickWeather() };
+  weather = B.weather;
   bannerEnd = 0;
   for (let i = 0; i < 2; i++) { await fadeTo(.6, 6); await fadeTo(0, 6); }
   await fadeTo(1);
   view = drawBattle;
   await fadeTo(0);
   const result = await battle(foes), lost = result === 'lost';
+  weather = null;
   if (lost) await say('All your Runekin have fainted! You hurry back to the REST HOUSE...');
   await fadeTo(1);
   B = null;
@@ -1043,25 +1168,42 @@ async function fight(foes, trainer = null) {
 
 async function evolution(mon) {
   const before = monName(mon), from = monSprite(mon.line, mon.stage), to = monSprite(mon.line, mon.stage + 1);
-  let img = from;
+  let img = from, glory = 0; // glory: frames since it evolved, for the light rays and sparkles
   musicScene = 'evolve';
   view = () => {
     ctx.fillStyle = '#283050'; ctx.fillRect(0, 0, 240, 160);
     ctx.fillStyle = '#38446c'; ctx.fillRect(0, 34, 240, 56);
+    if (glory) { // slow turning rays and sparkles behind the new form
+      glory++;
+      ctx.fillStyle = 'rgba(255,236,170,.16)';
+      for (let i = 0; i < 12; i++) {
+        const a = i / 12 * Math.PI * 2 + glory / 120;
+        ctx.beginPath(); ctx.moveTo(120, 60); ctx.lineTo(120 + Math.cos(a) * 200, 60 + Math.sin(a) * 200); ctx.lineTo(120 + Math.cos(a + .14) * 200, 60 + Math.sin(a + .14) * 200); ctx.fill();
+      }
+      for (let i = 0; i < 18; i++) {
+        const k = (glory * 1.5 + i * 37) % 90, a = i * 2.4;
+        ctx.fillStyle = `rgba(255,250,220,${(1 - k / 90).toFixed(2)})`;
+        ctx.fillRect(Math.round(120 + Math.cos(a) * (20 + k)), Math.round(60 + Math.sin(a) * (14 + k * .7)), i % 3 ? 1 : 2, i % 3 ? 1 : 2);
+      }
+    }
     ctx.drawImage(img, 72, 12);
     drawWindow(ctx, 0, 112, 240, 48);
   };
   await fadeTo(0);
   cry(mon.line, mon.stage);
   await tell(`What? ${before} is changing!`);
-  for (let gap = 22; gap > 2; gap -= 2) {
-    img = silhouette(from, '#f8f8f8'); await wait(gap);
-    img = silhouette(to, '#f8f8f8'); await wait(gap);
+  for (let gap = 22, pitch = 220; gap > 2; gap -= 2, pitch *= 1.12) { // faster and higher: the build-up
+    play([['triangle', [pitch, pitch * 1.02], .14, .3, 0]]); img = silhouette(from, '#f8f8f8'); await wait(gap);
+    play([['triangle', [pitch * 1.06, pitch * 1.08], .14, .3, 0]]); img = silhouette(to, '#f8f8f8'); await wait(gap);
   }
+  await wait(20); // one held breath of silence-white
   evolve(mon);
-  img = to;
-  sfx('evolve');
-  await wait(60);
+  await fadeTo(1, 3, '#fff');
+  img = to; glory = 1;
+  sfx('fanfare'); sfx('evolve');
+  musicScene = 'evolved';
+  await fadeTo(0, 30, '#fff');
+  await wait(40);
   cry(mon.line, mon.stage);
   await say(`${before} evolved into ${monName(mon)}!`);
   await fadeTo(1);
@@ -1109,6 +1251,7 @@ async function opening() {
   };
   fade = 0;
   for (; t < OPENING.length - 1; t++) {
+    if (t === OPENING.roars[0] - 40) musicScene = 'ignarok';
     if (OPENING.roars.includes(t)) { roar(); shake = 90; }
     if (OPENING.fire.includes(t)) { fire(); shake = 60; }
     shake--;

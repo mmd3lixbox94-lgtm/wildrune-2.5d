@@ -189,7 +189,7 @@ const GLYPHS = ('0000|5F|030003|147F147F14|242A7F2A12|2313086462|3649552250|03|3
   '48545424|043F44|3C40407C|0C3040300C|3C4030403C|6C10106C|1CA0A07C|64544C|083641|7F|413608|04020402').split('|').map(h => h.match(/../g).map(v => parseInt(v, 16)));
 const glyph = ch => GLYPHS[ch.charCodeAt(0) - 32] || GLYPHS[31];
 const textWidth = str => Math.max(...str.split('\n').map(l => [...l].reduce((w, ch) => w + glyph(ch).length + 1, 0) - (l ? 1 : 0)));
-function drawText(ctx, str, x, y, color = '#383840', shadow = '#c8c8c0') {
+function drawText(ctx, str, x, y, color = '#26283c', shadow = '#cfc8b6') {
   let cx = x;
   for (const ch of str) {
     if (ch === '\n') { cx = x; y += 10; continue; }
@@ -197,7 +197,7 @@ function drawText(ctx, str, x, y, color = '#383840', shadow = '#c8c8c0') {
     ctx.drawImage(cached(`glyph${ch}${color}${shadow}`, () => {
       const c = makeCanvas(g.length + 1, 9), t = c.getContext('2d');
       const dots = (fill, offsets) => { t.fillStyle = fill; g.forEach((bits, i) => { for (let j = 0; j < 8; j++) if (bits >> j & 1) offsets.forEach(([a, b]) => t.fillRect(i + a, j + b, 1, 1)); }); };
-      if (shadow) dots(shadow, [[1, 0], [0, 1], [1, 1]]);
+      if (shadow) dots(shadow, [[1, 1]]); // one soft shadow keeps the letters crisp
       dots(color, [[0, 0]]);
       return c;
     }), cx, y);
@@ -205,29 +205,33 @@ function drawText(ctx, str, x, y, color = '#383840', shadow = '#c8c8c0') {
   }
 }
 
+// Navy outline, a gold frame lit on the top and left, cream paper. Each side column is one colour from top to bottom: fx.js finds windows by them.
 function drawWindow(ctx, x, y, w, h) {
   const r = (c, a, b, i, j) => { ctx.fillStyle = c; ctx.fillRect(x + a, y + b, i, j); };
-  r('#303850', 2, 0, w - 4, h); r('#303850', 0, 2, w, h - 4); r('#303850', 1, 1, w - 2, h - 2);
-  r('#50a0a8', 2, 1, w - 4, h - 2); r('#50a0a8', 1, 2, w - 2, h - 4);
-  r('#a8e0d8', 2, 1, w - 4, 1); r('#a8e0d8', 1, 2, 1, h - 4);
-  r('#303850', 3, 3, w - 6, h - 6); r('#f8f8f0', 4, 4, w - 8, h - 8); r('#d8e0dc', 4, 4, w - 8, 1);
+  r('#1e2238', 2, 0, w - 4, h); r('#1e2238', 0, 2, w, h - 4); r('#1e2238', 1, 1, w - 2, h - 2);
+  r('#d0a050', 2, 1, w - 4, h - 2); r('#d0a050', 1, 2, w - 2, h - 4);
+  r('#f6dc98', 2, 1, w - 4, 1); r('#f6dc98', 1, 2, 1, h - 4);
+  r('#9c6c34', 2, h - 2, w - 4, 1); r('#9c6c34', w - 2, 2, 1, h - 4);
+  r('#3a3050', 3, 3, w - 6, h - 6); r('#fbf7ec', 4, 4, w - 8, h - 8);
+  r('#ebe4d2', 4, 4, w - 8, 1); r('#f3eddd', 4, h - 5, w - 8, 1);
+  for (const [a, b] of [[4, 4], [w - 5, 4], [4, h - 5], [w - 5, h - 5]]) r('#cdbf9f', a, b, 1, 1); // soft inner corners
 }
 
 // ---------- people ----------
 const PLAYER_LOOK = { hair: '#8c4a2c', shirt: '#2c9c94', pants: '#4c4468', hat: '#f0b038' };
-// k outline, h hair, c hat, s skin, e eye, w eye white, t shirt, p trousers, o shoe; capitals are shaded, i/u/d/q are lit hair, shirt, trousers, hat
+// k outline; i/h/H hair lit, base, shade; s/S skin; e eye, E iris, b blush; u/t/T shirt; l collar; B belt; d/p/P trousers; o/O shoes; q/c/C hat
 const HEAD = {
-  down: ['.....kkkkkk.....', '...kkiihhhhkk...', '..khiihhhhhhHk..', '.khiihhhhhhhhHk.', '.khhhhhhhhhhhHk.', '.khhshhsshhshHk.', '.khsssssssssSHk.',
-    '.ksswessssewsSk.', '..kswessssewSk..', '..ksssssssssSk..', '...kksssssSkk...'],
-  up: ['.....kkkkkk.....', '...kkiihhhhkk...', '..khiihhhhhhHk..', '.khiihhhhhhhhHk.', '.khihhhhhhhhhHk.', '.khhhhhhhhhhhHk.', '.khhhhhhhhhhHHk.',
+  down: ['.....kkkkkk.....', '...kkiihhhhkk...', '..kiihhhhhhhHk..', '.kihhhhhhhhhHHk.', '.khhhhhhhhhhhHk.', '.khhhhshhhshhHk.', '.khsshssssshsHk.',
+    '.kHsessssssesHk.', '..ksEsssssEsSk..', '..ksbsssssbsSk..', '...kksssssSkk...'],
+  up: ['.....kkkkkk.....', '...kkiihhhhkk...', '..kiihhhhhhhHk..', '.kihhhhhhhhhHHk.', '.kihhhhhhhhhHHk.', '.khhhhhhhhhhHHk.', '.khhhhhhhhhhHHk.',
     '.kshhhhhhhhHHsk.', '..khhhhhhhHHHk..', '..khHhhHhhHHHk..', '...kkHHkHHHkk...'],
-  left: ['.....kkkkkk.....', '...kkiihhhhkk...', '..khiihhhhhhHk..', '.khiihhhhhhhhHk.', '.khhhhhhhhhhhHk.', '.khhshhshhhhhHk.', '..kssssshshhHHk.',
-    '..kwessssSshHHk.', '..kwesssssshHHk.', '..kssssssssHHk..', '...kkssssSkkk...'],
+  left: ['.....kkkkkk.....', '...kkiihhhhkk...', '..kiihhhhhhhHk..', '.kihhhhhhhhhHHk.', '.khhhhhhhhhhhHk.', '.khhshhshhhhhHk.', '..kssssshshhHHk.',
+    '..ksessssSshHHk.', '..ksEsssssshHHk.', '..ksbssssssHHk..', '...kkssssSkkk...'],
 };
 const BODY = {
-  down: ['...kuuttttTTk...', '..ktuttttttTTk..', '..kstkttttkTsk..', '..kskuttttTksk..', '...kkttttTTkk...'],
-  up: ['...kuuttttTTk...', '..ktuttttttTTk..', '..kstkttttkTsk..', '..kskuttttTksk..', '...kkttttTTkk...'],
-  left: ['....kuutttTk....', '....kuttttTTk...', '....kttktTkTk...', '....kttkssTTk...', '.....ktkkTTk....'],
+  down: ['...kuttlltttTk..', '..ktutttttttTTk.', '..kstkttttttkSk.', '..kskBBBBBBBkSk.', '...kkttttttTkk..'],
+  up: ['...kuutttttTTk..', '..ktuttttttTTTk.', '..kstkttttttkSk.', '..kskBBBBBBBkSk.', '...kkttttttTkk..'],
+  left: ['....kuutttTk....', '....kuttttTTk...', '....kttktTkTk...', '....kttkssTTk...', '.....kBBBBBk....'],
 };
 const LEGS = {
   front: [['....kdppPPPk....', '....kdpkkPPk....', '....kppkkPPk....', '....kookkoOk....', '....kkkkkkkk....'],
@@ -247,9 +251,10 @@ function personSprite(look, dir, step) {
     const side = dir === 'left' || dir === 'right', d = dir === 'right' ? 'left' : dir;
     const head = look.hat ? [...CAP[d], ...HEAD[d].slice(6)] : HEAD[d];
     const legs = side ? LEGS.left[step] : step === 2 ? mirrorRows(LEGS.front[1]) : LEGS.front[step];
-    const two = personColors(look), tones = { k: '#2c2030', e: '#2c2030', w: '#ffffff', s: '#fcd8b0', S: '#e8a888', o: '#7c5848', O: '#583c3c' };
-    [['i', 'h', 'H', look.hair], ['u', 't', 'T', two[1]], ['d', 'p', 'P', look.pants], ['q', 'c', 'C', look.hat ? two[1] : look.hair]].forEach(([lit, base, dark, c]) => { const r = ramp(c).map(hex); tones[lit] = r[4]; tones[base] = c; tones[dark] = r[2]; });
-    return gbc(paint(16, 21, () => {
+    const tones = { k: '#2a1e30', e: '#22182c', E: '#3c5494', w: '#ffffff', b: '#f2a094', s: '#f8d0a8', S: '#dca080', o: '#6c4a3c', O: '#3e2a2a', B: '#4a3428',
+      l: hex(mix(rgb(look.shirt), [255, 250, 236], .65)) };
+    [['i', 'h', 'H', look.hair], ['u', 't', 'T', look.shirt], ['d', 'p', 'P', look.pants], ['q', 'c', 'C', look.hat || look.hair]].forEach(([lit, base, dark, c]) => { const r = ramp(c).map(hex); tones[lit] = r[4]; tones[base] = c; tones[dark] = r[2]; });
+    return paint(16, 21, () => {
       where([el(7.5, 18.4, 6, 1.8)], i => { ink[i] = SHADOW; tone[i] = 3; });
       stamp(0, 0, [...head, ...BODY[d], ...legs], tones);
       if (look.long) stamp(0, 8, LONG[d], tones);
@@ -257,7 +262,7 @@ function personSprite(look, dir, step) {
       if (look.glasses) stamp(0, 11, side ? ['.....wrw', '.....wrw', '.....kr'] : ['.....wwrrww', '......wrrw', '......krrk', '......krrk'], { ...tones, r: '#d04858' }); // the Professor's shirt and tie
       if (look.beard) stamp(0, 9, side ? ['...hhshhh', '....hhhhH'] : ['...hssssssssH', '....hhhhhhHH'], tones);
       if (look.glasses) stamp(0, 7, side ? ['..GeGkkkk', '..kkk'] : ['...kGeGkkGeGk', '....kkk..kkk'], { ...tones, G: '#c8e8f8' });
-    }, dir === 'right'), two, 0);
+    }, dir === 'right');
   });
 }
 

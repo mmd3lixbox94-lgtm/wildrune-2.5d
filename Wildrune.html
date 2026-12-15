@@ -176,7 +176,7 @@ const MAPS = {
       { id: 'fisher', x: 19, y: 33, dir: 'left', look: person('#383838', '#4878b0', '#586068', '#c8b070'), lines: ['No bites. But I saw frilly pink gills in Echo Cave once.'] },
       { id: 'guard', x: 24, y: 5, dir: 'left', look: person('#484040', '#4860a0', '#384058', '#384878'), lines: ['Route 1 is long. Stock up at the REST HOUSE first.'] }] },
 
-  route: { name: 'Route 1', wild: { tile: 'w', rate: .1, levels: [3, 5], lines: ['storm', 'storm', 'storm', 'leaf', 'leaf', 'beetle', 'beetle', 'fire'] }, rows: [
+  route: { name: 'Route 1', wild: { tile: 'w', rate: .1, levels: [3, 5], night: ['storm', 'storm', 'storm', 'gecko', 'gecko', 'beetle', 'leaf'], lines: ['storm', 'storm', 'storm', 'leaf', 'leaf', 'beetle', 'beetle', 'fire'] }, rows: [
     'TTTTTTTTTTTT#####################TTTTTTTTTTT',
     'TTTTTTTTTTTT##########C##########TTTTTTTTTTT',
     'TT.m....mm.g....#####.pp.#####ggg.....l.g.TT',
@@ -401,6 +401,9 @@ const newSide = mon => ({ mon, atk: 0, def: 0 });
 const boosted = (side, key) => stat(side.mon, key) * (side[key] >= 0 ? (2 + side[key]) / 2 : 2 / (2 - side[key]));
 const effect = (moveId, target) => CHART[MOVES[moveId].type][monType(target)] ?? 1;
 
+// Battle weather: some move types hit harder or softer while it lasts. null = clear skies.
+let weather = null;
+const WEATHER = { rain: { water: 1.3, fire: .7 }, storm: { storm: 1.3, water: 1.1 }, sun: { fire: 1.3, leaf: 1.1, water: .8 } };
 function damage(att, def, moveId, rng = Math.random) {
   const move = MOVES[moveId], eff = effect(moveId, def.mon), crit = rng() < 1 / 16;
   let n = (2 * att.mon.level / 5 + 2) * move.power * boosted(att, 'atk') / boosted(def, 'def') / 50 + 2;
@@ -410,7 +413,7 @@ function damage(att, def, moveId, rng = Math.random) {
     if (ability === 'stand' && att.mon.hp <= stat(att.mon, 'hp') / 3) n *= 1.5;
   }
   if (eff > 1 && LINES[def.mon.line].ability === 'hide') n *= .75;
-  n *= eff * (crit ? 1.5 : 1) * (.85 + .15 * rng());
+  n *= eff * (crit ? 1.5 : 1) * (.85 + .15 * rng()) * (WEATHER[weather]?.[move.type] ?? 1);
   return { n: Math.max(1, Math.floor(n)), eff, crit };
 }
 
@@ -660,7 +663,7 @@ const GLYPHS = ('0000|5F|030003|147F147F14|242A7F2A12|2313086462|3649552250|03|3
   '48545424|043F44|3C40407C|0C3040300C|3C4030403C|6C10106C|1CA0A07C|64544C|083641|7F|413608|04020402').split('|').map(h => h.match(/../g).map(v => parseInt(v, 16)));
 const glyph = ch => GLYPHS[ch.charCodeAt(0) - 32] || GLYPHS[31];
 const textWidth = str => Math.max(...str.split('\n').map(l => [...l].reduce((w, ch) => w + glyph(ch).length + 1, 0) - (l ? 1 : 0)));
-function drawText(ctx, str, x, y, color = '#383840', shadow = '#c8c8c0') {
+function drawText(ctx, str, x, y, color = '#26283c', shadow = '#cfc8b6') {
   let cx = x;
   for (const ch of str) {
     if (ch === '\n') { cx = x; y += 10; continue; }
@@ -668,7 +671,7 @@ function drawText(ctx, str, x, y, color = '#383840', shadow = '#c8c8c0') {
     ctx.drawImage(cached(`glyph${ch}${color}${shadow}`, () => {
       const c = makeCanvas(g.length + 1, 9), t = c.getContext('2d');
       const dots = (fill, offsets) => { t.fillStyle = fill; g.forEach((bits, i) => { for (let j = 0; j < 8; j++) if (bits >> j & 1) offsets.forEach(([a, b]) => t.fillRect(i + a, j + b, 1, 1)); }); };
-      if (shadow) dots(shadow, [[1, 0], [0, 1], [1, 1]]);
+      if (shadow) dots(shadow, [[1, 1]]); // one soft shadow keeps the letters crisp
       dots(color, [[0, 0]]);
       return c;
     }), cx, y);
@@ -676,29 +679,33 @@ function drawText(ctx, str, x, y, color = '#383840', shadow = '#c8c8c0') {
   }
 }
 
+// Navy outline, a gold frame lit on the top and left, cream paper. Each side column is one colour from top to bottom: fx.js finds windows by them.
 function drawWindow(ctx, x, y, w, h) {
   const r = (c, a, b, i, j) => { ctx.fillStyle = c; ctx.fillRect(x + a, y + b, i, j); };
-  r('#303850', 2, 0, w - 4, h); r('#303850', 0, 2, w, h - 4); r('#303850', 1, 1, w - 2, h - 2);
-  r('#50a0a8', 2, 1, w - 4, h - 2); r('#50a0a8', 1, 2, w - 2, h - 4);
-  r('#a8e0d8', 2, 1, w - 4, 1); r('#a8e0d8', 1, 2, 1, h - 4);
-  r('#303850', 3, 3, w - 6, h - 6); r('#f8f8f0', 4, 4, w - 8, h - 8); r('#d8e0dc', 4, 4, w - 8, 1);
+  r('#1e2238', 2, 0, w - 4, h); r('#1e2238', 0, 2, w, h - 4); r('#1e2238', 1, 1, w - 2, h - 2);
+  r('#d0a050', 2, 1, w - 4, h - 2); r('#d0a050', 1, 2, w - 2, h - 4);
+  r('#f6dc98', 2, 1, w - 4, 1); r('#f6dc98', 1, 2, 1, h - 4);
+  r('#9c6c34', 2, h - 2, w - 4, 1); r('#9c6c34', w - 2, 2, 1, h - 4);
+  r('#3a3050', 3, 3, w - 6, h - 6); r('#fbf7ec', 4, 4, w - 8, h - 8);
+  r('#ebe4d2', 4, 4, w - 8, 1); r('#f3eddd', 4, h - 5, w - 8, 1);
+  for (const [a, b] of [[4, 4], [w - 5, 4], [4, h - 5], [w - 5, h - 5]]) r('#cdbf9f', a, b, 1, 1); // soft inner corners
 }
 
 // ---------- people ----------
 const PLAYER_LOOK = { hair: '#8c4a2c', shirt: '#2c9c94', pants: '#4c4468', hat: '#f0b038' };
-// k outline, h hair, c hat, s skin, e eye, w eye white, t shirt, p trousers, o shoe; capitals are shaded, i/u/d/q are lit hair, shirt, trousers, hat
+// k outline; i/h/H hair lit, base, shade; s/S skin; e eye, E iris, b blush; u/t/T shirt; l collar; B belt; d/p/P trousers; o/O shoes; q/c/C hat
 const HEAD = {
-  down: ['.....kkkkkk.....', '...kkiihhhhkk...', '..khiihhhhhhHk..', '.khiihhhhhhhhHk.', '.khhhhhhhhhhhHk.', '.khhshhsshhshHk.', '.khsssssssssSHk.',
-    '.ksswessssewsSk.', '..kswessssewSk..', '..ksssssssssSk..', '...kksssssSkk...'],
-  up: ['.....kkkkkk.....', '...kkiihhhhkk...', '..khiihhhhhhHk..', '.khiihhhhhhhhHk.', '.khihhhhhhhhhHk.', '.khhhhhhhhhhhHk.', '.khhhhhhhhhhHHk.',
+  down: ['.....kkkkkk.....', '...kkiihhhhkk...', '..kiihhhhhhhHk..', '.kihhhhhhhhhHHk.', '.khhhhhhhhhhhHk.', '.khhhhshhhshhHk.', '.khsshssssshsHk.',
+    '.kHsessssssesHk.', '..ksEsssssEsSk..', '..ksbsssssbsSk..', '...kksssssSkk...'],
+  up: ['.....kkkkkk.....', '...kkiihhhhkk...', '..kiihhhhhhhHk..', '.kihhhhhhhhhHHk.', '.kihhhhhhhhhHHk.', '.khhhhhhhhhhHHk.', '.khhhhhhhhhhHHk.',
     '.kshhhhhhhhHHsk.', '..khhhhhhhHHHk..', '..khHhhHhhHHHk..', '...kkHHkHHHkk...'],
-  left: ['.....kkkkkk.....', '...kkiihhhhkk...', '..khiihhhhhhHk..', '.khiihhhhhhhhHk.', '.khhhhhhhhhhhHk.', '.khhshhshhhhhHk.', '..kssssshshhHHk.',
-    '..kwessssSshHHk.', '..kwesssssshHHk.', '..kssssssssHHk..', '...kkssssSkkk...'],
+  left: ['.....kkkkkk.....', '...kkiihhhhkk...', '..kiihhhhhhhHk..', '.kihhhhhhhhhHHk.', '.khhhhhhhhhhhHk.', '.khhshhshhhhhHk.', '..kssssshshhHHk.',
+    '..ksessssSshHHk.', '..ksEsssssshHHk.', '..ksbssssssHHk..', '...kkssssSkkk...'],
 };
 const BODY = {
-  down: ['...kuuttttTTk...', '..ktuttttttTTk..', '..kstkttttkTsk..', '..kskuttttTksk..', '...kkttttTTkk...'],
-  up: ['...kuuttttTTk...', '..ktuttttttTTk..', '..kstkttttkTsk..', '..kskuttttTksk..', '...kkttttTTkk...'],
-  left: ['....kuutttTk....', '....kuttttTTk...', '....kttktTkTk...', '....kttkssTTk...', '.....ktkkTTk....'],
+  down: ['...kuttlltttTk..', '..ktutttttttTTk.', '..kstkttttttkSk.', '..kskBBBBBBBkSk.', '...kkttttttTkk..'],
+  up: ['...kuutttttTTk..', '..ktuttttttTTTk.', '..kstkttttttkSk.', '..kskBBBBBBBkSk.', '...kkttttttTkk..'],
+  left: ['....kuutttTk....', '....kuttttTTk...', '....kttktTkTk...', '....kttkssTTk...', '.....kBBBBBk....'],
 };
 const LEGS = {
   front: [['....kdppPPPk....', '....kdpkkPPk....', '....kppkkPPk....', '....kookkoOk....', '....kkkkkkkk....'],
@@ -718,9 +725,10 @@ function personSprite(look, dir, step) {
     const side = dir === 'left' || dir === 'right', d = dir === 'right' ? 'left' : dir;
     const head = look.hat ? [...CAP[d], ...HEAD[d].slice(6)] : HEAD[d];
     const legs = side ? LEGS.left[step] : step === 2 ? mirrorRows(LEGS.front[1]) : LEGS.front[step];
-    const two = personColors(look), tones = { k: '#2c2030', e: '#2c2030', w: '#ffffff', s: '#fcd8b0', S: '#e8a888', o: '#7c5848', O: '#583c3c' };
-    [['i', 'h', 'H', look.hair], ['u', 't', 'T', two[1]], ['d', 'p', 'P', look.pants], ['q', 'c', 'C', look.hat ? two[1] : look.hair]].forEach(([lit, base, dark, c]) => { const r = ramp(c).map(hex); tones[lit] = r[4]; tones[base] = c; tones[dark] = r[2]; });
-    return gbc(paint(16, 21, () => {
+    const tones = { k: '#2a1e30', e: '#22182c', E: '#3c5494', w: '#ffffff', b: '#f2a094', s: '#f8d0a8', S: '#dca080', o: '#6c4a3c', O: '#3e2a2a', B: '#4a3428',
+      l: hex(mix(rgb(look.shirt), [255, 250, 236], .65)) };
+    [['i', 'h', 'H', look.hair], ['u', 't', 'T', look.shirt], ['d', 'p', 'P', look.pants], ['q', 'c', 'C', look.hat || look.hair]].forEach(([lit, base, dark, c]) => { const r = ramp(c).map(hex); tones[lit] = r[4]; tones[base] = c; tones[dark] = r[2]; });
+    return paint(16, 21, () => {
       where([el(7.5, 18.4, 6, 1.8)], i => { ink[i] = SHADOW; tone[i] = 3; });
       stamp(0, 0, [...head, ...BODY[d], ...legs], tones);
       if (look.long) stamp(0, 8, LONG[d], tones);
@@ -728,7 +736,7 @@ function personSprite(look, dir, step) {
       if (look.glasses) stamp(0, 11, side ? ['.....wrw', '.....wrw', '.....kr'] : ['.....wwrrww', '......wrrw', '......krrk', '......krrk'], { ...tones, r: '#d04858' }); // the Professor's shirt and tie
       if (look.beard) stamp(0, 9, side ? ['...hhshhh', '....hhhhH'] : ['...hssssssssH', '....hhhhhhHH'], tones);
       if (look.glasses) stamp(0, 7, side ? ['..GeGkkkk', '..kkk'] : ['...kGeGkkGeGk', '....kkk..kkk'], { ...tones, G: '#c8e8f8' });
-    }, dir === 'right'), two, 0);
+    }, dir === 'right');
   });
 }
 
@@ -1183,7 +1191,7 @@ const bust = (id, c) => {
   for (let y = top; y < top + 20; y++) for (let x = 0; x < 96; x++) if (at(x, y)) { l = Math.min(l, x); r = Math.max(r, x); }
   const b = busts[id], g = b.getContext('2d');
   g.imageSmoothingEnabled = false;
-  g.drawImage(c, Math.round((l + r) / 2) - 16, Math.max(0, top - 1), 32, 32, 0, 0, 64, 64);
+  g.drawImage(c, Math.round((l + r) / 2) - 22, Math.max(0, top - 1), 44, 44, 0, 0, 64, 64); // 44 px of the figure: zoomed out from the old 32
 };
 for (const [id, src] of Object.entries(PEOPLE)) { busts[id] = makeCanvas(64, 64); pics['person ' + id] = load(src, c => bust(id, c)); }
 
@@ -2372,6 +2380,8 @@ function fit(canvas) {
   return true;
 }
 
+// The sun shafts show for about 40 s every 2 minutes and fade in and out, so they feel like the sun coming out from the clouds.
+const sunUp = tick => { const s = tick % 7200 / 7200, ease = t => Math.min(1, Math.max(0, t)) ** 2 * (3 - 2 * Math.min(1, Math.max(0, t))); return ease(s / .06) * (1 - ease((s - .28) / .06)); };
 let edges;
 function render(canvas, info) {
   if (!out) { edges = windowEdges(); start(canvas); }
@@ -2382,6 +2392,7 @@ function render(canvas, info) {
   const values = { time: [still.matches ? 0 : info.tick / 60], size: [out.width, out.height], leftEdge: edges[0], rightEdge: edges[1] };
   let i = 0;
   for (const key in SHAPE) values[key] = now.slice(i, i += SHAPE[key]);
+  values.tone[3] *= sunUp(info.tick) * (1 - (info.night ?? 0));
   values.spots = new Float32Array(LIGHTS * 4).fill(1);
   values.colors = new Float32Array(LIGHTS * 3);
   (info.lights ?? []).slice(0, LIGHTS).forEach((l, n) => {
@@ -2601,7 +2612,23 @@ const TRACKS = {
     mel: '1 - - 1 5 - 4 -|3 - 2 - 1 - 7_ -|1 - - 1 6 - 5 -|3 - - - . . 3 -|4 - - 4 1+ - 7 -|6 - 4 - 1 - 4 -|2+ - 1+ - 7 - 5 -|2 - 4 - 5 - 7 -',
     bass: '11111158', arp: true, drums: 'kkshkkst' },
 };
-TRACKS.evolve = TRACKS.professor;
+Object.assign(TRACKS, {
+  // Ignarok arrives: fast, pounding timpani, low brass and a screaming lead
+  ignarok: { bpm: 152, root: 50, scale: 'harm', chords: [1, 1, 6, 5, 1, 1, 4, 5], lead: 'sawtooth', echo: .25, leadCut: 2800,
+    mel: '1+ - - 7 1+ - 5 -|6 - 5 - 3 - 5 -|1+ - - 7 1+ - 3+ -|2+ - - - 7 - - -|5+ - 4+ 3+ 2+ - 1+ -|7 - 6 - 5 - 3 -|4 - 6 - 1+ - 3+ -|2+ - 7 - 5 - 7 -',
+    bass: '11111111', pad: true, arp: true, drums: 'tkskttsk' },
+  // evolution, before: a heartbeat under a slow climb, holding its breath
+  evolve: { bpm: 96, root: 57, scale: 'harm', chords: [1, 1, 4, 4, 6, 6, 5, 5], lead: 'triangle', echo: .45,
+    mel: '1 - - - 2 - - -|3 - - - 4 - - -|4 - - - 5 - - -|6 - - - 7 - - -|1+ - - - 7 - - -|6 - - - 5 - - -|5 - 6 - 7 - 1+ -|2+ - - - 7 - - -',
+    bass: '11111111', pad: true, drums: 'k..k....' },
+  // evolution, after: a bright fanfare
+  evolved: { bpm: 140, root: 62, scale: 'major', chords: [1, 4, 5, 1, 6, 4, 5, 1], lead: 'pulse25', echo: .2,
+    mel: '5 . 5 . 5 - 1+ -|1+ - 2+ - 3+ - - -|4+ - 3+ - 2+ - 1+ -|2+ - - - 5 - - -|6 - 5 - 4 - 6 -|1+ - 7 - 6 - 4 -|5 - 7 - 2+ - 4+ -|3+ - - - 1+ - - -',
+    bass: '1.5.8.5.', arp: true, pad: true, drums: 'kshskshs' },
+});
+// the moment it evolves: a big bright chord over a deep boom
+SFX.fanfare = [[262, 'triangle', .9], [523, 'sawtooth', .45], [659, 'sawtooth', .38], [784, 'sawtooth', .38], [1047, 'pulse', .25], [131, 'triangle', .9]]
+  .map(([f, wave, vol]) => [wave === 'pulse' ? 'square' : wave, [f, f * 1.003], 1.8, vol, 0]);
 for (const t of Object.values(TRACKS)) t.bars ||= t.mel.split('|').map(b => b.trim().split(/\s+/));
 const ZONE_TRACK = { town: 'town', route: 'route', cave: 'cave', gym: 'gym' }; // other maps are indoors
 
@@ -2779,6 +2806,7 @@ const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
 function runStep() {
   if (due < 1) return;
   due--; tick++;
+  if (S && view === drawWorld) S.time = (S.time ?? START_HOUR * HOUR) + 1;
   now = pressed; pressed = '';
   click = clicked; clicked = null;
   wander(view === drawWorld && !layers.length && !fade && !busy);
@@ -2819,7 +2847,7 @@ function applyEffects() {
   if (!effects) return;
   const scene = !S || covered === tick ? 'menu' : view === drawWorld ? 'world' : view === drawBattle ? 'battle' : 'cinematic';
   try {
-    effects.apply(ctx.canvas, { scene, theme: S?.map ?? 'town', tick, lights: scene === 'world' ? worldLights() : scene === 'battle' ? battleLights() : [] });
+    effects.apply(ctx.canvas, { scene, theme: S?.map ?? 'town', tick, night: S && P && outdoors() ? nightness() : 0, lights: scene === 'world' ? worldLights() : scene === 'battle' ? battleLights() : [] });
   } catch (e) {
     console.warn('Effects turned off:', e.message);
     try { effects.setLevel(0); } catch { /* nothing more to switch off */ }
@@ -2960,10 +2988,16 @@ async function ask(text, options = ['Yes', 'No'], who = null) {
 const alive = m => m.hp > 0;
 const typeName = t => t[0].toUpperCase() + t.slice(1);
 const hpColor = part => part > .5 ? '#48b850' : part > .2 ? '#e0a820' : '#d84030';
+// A rounded dark track with a glossy fill: a light line on top, a darker one below.
 function bar(x, y, w, part, color, h = 3) {
-  ctx.fillStyle = '#484850'; ctx.fillRect(x - 1, y - 1, w + 2, h + 2);
-  ctx.fillStyle = '#d0d0c8'; ctx.fillRect(x, y, w, h);
-  ctx.fillStyle = color; ctx.fillRect(x, y, part > 0 ? Math.max(1, Math.round(w * part)) : 0, h);
+  const r = (c, a, b, i, j) => { ctx.fillStyle = c; ctx.fillRect(x + a, y + b, i, j); }, fill = part > 0 ? Math.max(1, Math.round(w * part)) : 0;
+  const shade = k => '#' + [1, 3, 5].map(i => Math.round(Math.min(255, Math.max(0, parseInt(color.slice(i, i + 2), 16) * k + (k > 1 ? 40 : 0)))).toString(16).padStart(2, '0')).join('');
+  r('#1e2238', 0, -1, w, h + 2); r('#1e2238', -1, 0, w + 2, h);
+  r('#4a4458', 0, 0, w, h); r('#5c566a', 0, 0, w, 1);
+  if (!fill) return;
+  r(color, 0, 0, fill, h);
+  r(shade(1.15), 0, 0, fill, 1);
+  if (h > 2) r(shade(.72), 0, h - 1, fill, 1);
 }
 
 function drawMon(mon) {
@@ -3109,6 +3143,7 @@ const place = (who, x, y, dir) => Object.assign(who, { x, y, dir, px: x * 16, py
 function enterMap(map, x, y, dir) {
   S.map = map;
   P = place({ look: PLAYER_LOOK }, x, y, dir);
+  F = { x, y, px: P.px, py: P.py, dir }; // tucked under the player until the first step
   npcs = here().npcs.map(n => place({ ...n, home: n, left: 0 }, n.x, n.y, n.dir));
   busy = false;
   const n = npcAt(x, y); // they were out walking when the player took their place
@@ -3145,6 +3180,64 @@ function camera() {
   return [W <= 240 ? (W - 240) / 2 : clamp(Math.round(P.px) - 112, 0, W - 240), H <= 160 ? (H - 160) / 2 : clamp(Math.round(P.py) - 72, 0, H - 160)];
 }
 
+// Day and night: one game hour is one real minute, so a whole day takes 24 minutes. The time is saved with the game.
+const HOUR = 3600, START_HOUR = 9;
+const hour = () => ((S?.time ?? START_HOUR * HOUR) % (24 * HOUR)) / HOUR;
+// 0 by day, 1 at night, easing through dusk (18 to 21) and dawn (5 to 7)
+function nightness() { const h = hour(); return h >= 21 || h < 5 ? 1 : h >= 18 ? (h - 18) / 3 : h < 7 ? 1 - (h - 5) / 2 : 0; }
+const outdoors = (m = here()) => !m.dark && !m.rows.some(r => r.includes('W'));
+function drawSky(night, dusk, height) { // night blue over everything outdoors, a warm glow at dusk
+  if (dusk > 0) { ctx.fillStyle = `rgba(250,120,60,${(.16 * dusk).toFixed(3)})`; ctx.fillRect(0, 0, 240, height); }
+  if (night > 0) { ctx.fillStyle = `rgba(12,16,56,${(.68 * night).toFixed(3)})`; ctx.fillRect(0, 0, 240, height); }
+}
+const duskness = () => { const h = hour(); return h >= 16.5 && h < 20.5 ? Math.sin((h - 16.5) / 4 * Math.PI) : 0; };
+
+// The lead Runekin walks one tile behind the player. Its small sprite is its battle picture shrunk down, so it is clearly the same Runekin.
+let F = null; // { x, y, px, py, dir, steps }
+const tiny = {};
+function followerPic(mon, dir) {
+  const key = mon.line + mon.stage + dir;
+  if (tiny[key]) return tiny[key];
+  const src = monSprite(mon.line, mon.stage, dir === 'up');
+  if (!src) return null;
+  const a = src.getContext('2d').getImageData(0, 0, src.width, src.height).data, sw = src.width, solid = (x, y) => a[(y * sw + x) * 4 + 3] > 100;
+  let l = sw, r = -1, t = sw, b = -1;
+  for (let y = 0; y < src.height; y++) for (let x = 0; x < sw; x++) if (solid(x, y)) { l = Math.min(l, x); r = Math.max(r, x); t = Math.min(t, y); b = Math.max(b, y); }
+  if (r < 0) return null; // its picture is still loading
+  const s = Math.min((13 + mon.stage * 2) / (b - t + 1), 19 / (r - l + 1)), w = Math.max(1, Math.round((r - l + 1) * s)), h = Math.max(1, Math.round((b - t + 1) * s)), W2 = w + 2, H2 = h + 2;
+  const c = makeCanvas(W2, H2), g = c.getContext('2d'), img = g.createImageData(W2, H2), on = new Uint8Array(W2 * H2);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    let n = 0, all = 0;
+    for (let yy = Math.floor(t + y / s); yy < Math.ceil(t + (y + 1) / s); yy++) for (let xx = Math.floor(l + x / s); xx < Math.ceil(l + (x + 1) / s); xx++) { all++; if (solid(xx, yy)) n++; }
+    if (n * 2 < all) continue; // mostly empty under this pixel
+    const cx = Math.min(r, Math.floor(l + (x + .5) / s)), cy = Math.min(b, Math.floor(t + (y + .5) / s)), i = (cy * sw + cx) * 4, o = (y + 1) * W2 + x + 1;
+    on[o] = 1; img.data.set(solid(cx, cy) ? [a[i], a[i + 1], a[i + 2], 255] : [40, 32, 56, 255], o * 4);
+  }
+  for (let y = 0; y < H2; y++) for (let x = 0; x < W2; x++) { // a dark outline keeps it readable this small
+    const o = y * W2 + x;
+    if (!on[o] && [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dy]) => x + dx >= 0 && x + dx < W2 && y + dy >= 0 && y + dy < H2 && on[(y + dy) * W2 + x + dx])) img.data.set([26, 20, 40, 255], o * 4);
+  }
+  g.putImageData(img, 0, 0);
+  if (dir !== 'right') return tiny[key] = c;
+  const m = makeCanvas(W2, H2), mg = m.getContext('2d');
+  mg.translate(W2, 0); mg.scale(-1, 1); mg.drawImage(c, 0, 0);
+  return tiny[key] = m;
+}
+function drawFollower() {
+  const lead = S.party.find(alive);
+  if (!F || !lead || (F.x === P.x && F.y === P.y)) return;
+  const pic = followerPic(lead, F.dir);
+  if (!pic) return;
+  const moving = F.px !== F.at?.[0] || F.py !== F.at?.[1];
+  F.at = [F.px, F.py];
+  const idle = tick % 260, hop = moving ? (tick >> 3) % 2 : idle < 12 ? Math.round(Math.sin(idle / 12 * Math.PI) * 3) : 0; // trots while walking, now and then a happy hop
+  const x = Math.round(F.px) + 8 - (pic.width >> 1), y = Math.round(F.py) + 15 - pic.height - hop;
+  ctx.fillStyle = 'rgba(20,16,40,.3)';
+  for (let k = -1; k <= 1; k++) ctx.fillRect(Math.round(F.px) + 8 - (pic.width >> 2) + Math.abs(k), Math.round(F.py) + 14 + k, (pic.width >> 1) - 2 * Math.abs(k), 1);
+  ctx.drawImage(pic, x, y);
+  if (tileAt(F.x, F.y) === 'w') drawGrassFront(ctx, F.x * 16, F.y * 16);
+}
+
 function drawWorld() {
   const m = here(), [cx, cy] = camera();
   const x0 = Math.max(0, cx >> 4), x1 = Math.min(m.rows[0].length - 1, (cx + 239) >> 4), y0 = Math.max(0, cy >> 4), y1 = (cy + 159) >> 4;
@@ -3156,6 +3249,7 @@ function drawWorld() {
   for (let y = y0; y <= y1 + 4; y++) {
     for (const b of m.buildings ?? []) if (b.y + 3 === y) drawBuilding(ctx, b, b.x * 16, b.y * 16);
     if (typeof drawFeature === 'function') for (const v of m.features ?? []) if (v.y + (v.type === 'fountain' ? 2 : 1) === y) drawFeature(ctx, v, v.x * 16, v.y * 16, tick);
+    if (F && Math.ceil(F.py / 16) === y) drawFollower();
     for (const p of [...npcs, P]) if (Math.ceil(p.py / 16) === y) {
       const px = Math.round(p.px), py = Math.round(p.py);
       ctx.drawImage(personSprite(p.look, p.dir, p.frame), px, py - 7);
@@ -3169,6 +3263,7 @@ function drawWorld() {
   }
   ctx.restore();
   if (typeof drawAmbient === 'function') drawAmbient(ctx, S.map, tick, cx, cy);
+  if (outdoors(m)) drawSky(nightness(), duskness(), 160);
   if (m.dark && !effects?.level) { // the effects light the cave themselves
     const mid = Math.round(P.px) - cx + 8, eye = Math.round(P.py) - cy + 4;
     ctx.fillStyle = 'rgba(8,8,28,.3)';
@@ -3183,9 +3278,12 @@ function drawWorld() {
 async function walk(who, dir, frames) {
   const [dx, dy] = DIRS[dir], fx = who.px, fy = who.py;
   let key = '', spot = null;
+  const trail = who === P && F ? [F.px, F.py, fx, fy] : null; // the follower steps into the tile the player leaves
+  if (trail) { if (F.x !== who.x || F.y !== who.y) F.dir = fx > F.px ? 'right' : fx < F.px ? 'left' : fy < F.py ? 'up' : 'down'; F.x = who.x; F.y = who.y; }
   who.dir = dir; who.x += dx; who.y += dy; who.foot ^= 1;
   for (let i = 1; i <= frames; i++) {
     who.px = fx + dx * 16 * i / frames; who.py = fy + dy * 16 * i / frames;
+    if (trail) { F.px = trail[0] + (trail[2] - trail[0]) * i / frames; F.py = trail[1] + (trail[3] - trail[1]) * i / frames; }
     who.frame = i <= frames / 2 ? 1 + who.foot : 0;
     await step();
     key = now || key; spot = click || spot;
@@ -3290,7 +3388,7 @@ async function arrive(warp) {
   else if (wild && tileAt(P.x, P.y) === wild.tile && Math.random() < wild.rate) {
     const [lo, hi] = wild.levels;
     P.frame = 0;
-    await fight([makeMon(pick(wild.lines), lo + Math.floor(Math.random() * (hi - lo + 1)))]);
+    await fight([makeMon(pick(wild.night && nightness() > .5 ? wild.night : wild.lines), lo + Math.floor(Math.random() * (hi - lo + 1)))]);
     return true;
   }
 }
@@ -3487,11 +3585,62 @@ function drawInfo(side, x, y, own) {
   drawText(ctx, hp, x + 97 - textWidth(hp), y + 18);
   bar(x + 8, y + 27, 88, side.xp, '#3890d8', 1);
 }
+// The battle scene is built from the zone's own map tiles, so a fight looks like the place you walked in.
+const scenes = {};
+function battleScene(theme) {
+  const m = MAPS[theme] ?? MAPS.route, c = makeCanvas(240, 112), g = c.getContext('2d'), wild = m.wild?.tile;
+  drawBattleBack(g, theme);
+  if (!m.dark && theme !== 'gym' && !outdoors(m)) return c; // indoors keeps the plain room
+  if (outdoors(m)) for (let i = 0; i < 19; i++) drawObject(g, 'T', i * 14 - 10 + i * 7 % 5, 30 + i * 5 % 7, theme, 0); // a tree line on the horizon
+  const good = m.dark ? '_mycoy' : theme === 'gym' ? 'f' : 'w.,glmyb';
+  let best = [0, 0], top = -1e9; // the piece of this map with the most open ground; the wild tile counts double
+  for (let y = 0; y + 4 <= m.rows.length; y++) for (let x = 0; x + 15 <= m.rows[0].length; x++) {
+    let n = 0;
+    for (let j = 0; j < 4; j++) for (let i = 0; i < 15; i++) { const t = m.rows[y + j][x + i]; n += t === wild ? 2 : good.includes(t) ? 1 : -4; }
+    if (n > top) { top = n; best = [x, y]; }
+  }
+  g.save(); g.translate(-best[0] * 16, 48 - best[1] * 16);
+  const each = fn => { for (let j = 0; j < 5; j++) for (let i = 0; i < 15; i++) { const t = m.rows[best[1] + j]?.[best[0] + i]; if (t) fn(t, (best[0] + i) * 16, (best[1] + j) * 16); } };
+  each((t, x, y) => drawGround(g, t, x, y, 0, theme));
+  each((t, x, y) => drawObject(g, t, x, y, theme, 0));
+  g.restore();
+  g.fillStyle = 'rgba(20,16,40,.3)'; // a soft ground shadow under each Runekin
+  for (const [x, y, rx, ry] of [[184, 76, 44, 9], [60, 108, 58, 12]]) for (let k = -ry; k <= ry; k++) { const half = Math.round(rx * Math.sqrt(1 - (k / ry) ** 2)); g.fillRect(x - half, y + k, half * 2, 1); }
+  return c;
+}
+const WEATHER_SAYS = { rain: 'Rain is falling! Water moves are stronger, fire moves weaker.', storm: 'A storm is raging! Storm moves are stronger.', sun: 'The sun is blazing! Fire moves are stronger.' };
+function pickWeather() {
+  if (!outdoors()) return null;
+  const r = Math.random();
+  return r < .14 ? 'rain' : r < .24 ? 'storm' : r < .36 && nightness() < .5 ? 'sun' : null;
+}
+const calm = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : { matches: false };
+function drawWeather() {
+  const w = B.weather;
+  if (w === 'sun') {
+    ctx.fillStyle = 'rgba(255,196,110,.1)'; ctx.fillRect(0, 0, 240, 112);
+    for (let i = 0; i < 12; i++) { ctx.fillStyle = `rgba(255,244,190,${(.35 + .3 * Math.sin(tick / 20 + i)).toFixed(2)})`; ctx.fillRect(Math.round((i * 53 + tick * .3) % 240), Math.round((i * 29 + Math.sin(tick / 30 + i) * 6 + 106) % 106), 1, 1); }
+    return;
+  }
+  if (!w) return;
+  const storm = w === 'storm', speed = storm ? 6 : 4;
+  ctx.fillStyle = storm ? 'rgba(14,16,44,.5)' : 'rgba(34,52,90,.26)'; ctx.fillRect(0, 0, 240, 112);
+  ctx.fillStyle = 'rgba(206,222,255,.6)';
+  for (let i = 0; i < (storm ? 70 : 44); i++) { // slanted streaks, and a tiny splash where each lands
+    const x = (i * 97 + tick * speed * .5) % 260 - 10, y = (i * 61 + tick * speed) % 124 - 12;
+    for (let k = 0; k < 4; k++) ctx.fillRect(Math.round(x - k * .5), Math.round(y + k), 1, 1);
+    if (y > 100) ctx.fillRect(Math.round(x) - 1, 108, 3, 1);
+  }
+  const t = tick % 320; // lightning now and then
+  if (storm && !calm.matches && (t < 3 || t > 7 && t < 10)) { ctx.fillStyle = 'rgba(236,240,255,.4)'; ctx.fillRect(0, 0, 240, 112); }
+}
 function drawBattle() {
-  drawBattleBack(ctx, S.map);
+  ctx.drawImage(scenes[S.map] ??= battleScene(S.map), 0, 0);
+  if (outdoors()) drawSky(nightness() * .8, duskness(), 112);
   if (B.showTrainer) ctx.drawImage(personPicture(B.trainer.id) || personSprite(B.trainer.look, 'down', 0), 136, -10);
   drawSide(B.foe, 136, -10, false);
   drawSide(B.me, 12, 24 + B.me.mon.stage * 5, true); // the biggest ones stand closer to the camera
+  if (B.weather) drawWeather();
   drawInfo(B.foe, 8, 10, false);
   drawInfo(B.me, 130, 79, true);
   if (B.rune) drawRune(ctx, Math.round(B.rune.x), Math.round(B.rune.y), B.rune.open);
@@ -3680,6 +3829,7 @@ async function battle(foes) {
   if (trainer) { await tell(`${trainer.name} wants to battle!`); B.showTrainer = false; }
   await foeEnters();
   await switchIn(B.me.mon);
+  if (B.weather) await tell(WEATHER_SAYS[B.weather]);
   for (let f = 0; ;) {
     const { move, end } = await playerTurn();
     if (end) return end;
@@ -3709,13 +3859,15 @@ async function battle(foes) {
 
 // Runs a whole battle with its transitions. Returns false if the player lost.
 async function fight(foes, trainer = null) {
-  B = { trainer, showTrainer: !!trainer, me: sideOf(S.party.find(alive)), foe: sideOf(foes[0]), rune: null };
+  B = { trainer, showTrainer: !!trainer, me: sideOf(S.party.find(alive)), foe: sideOf(foes[0]), rune: null, weather: pickWeather() };
+  weather = B.weather;
   bannerEnd = 0;
   for (let i = 0; i < 2; i++) { await fadeTo(.6, 6); await fadeTo(0, 6); }
   await fadeTo(1);
   view = drawBattle;
   await fadeTo(0);
   const result = await battle(foes), lost = result === 'lost';
+  weather = null;
   if (lost) await say('All your Runekin have fainted! You hurry back to the REST HOUSE...');
   await fadeTo(1);
   B = null;
@@ -3733,25 +3885,42 @@ async function fight(foes, trainer = null) {
 
 async function evolution(mon) {
   const before = monName(mon), from = monSprite(mon.line, mon.stage), to = monSprite(mon.line, mon.stage + 1);
-  let img = from;
+  let img = from, glory = 0; // glory: frames since it evolved, for the light rays and sparkles
   musicScene = 'evolve';
   view = () => {
     ctx.fillStyle = '#283050'; ctx.fillRect(0, 0, 240, 160);
     ctx.fillStyle = '#38446c'; ctx.fillRect(0, 34, 240, 56);
+    if (glory) { // slow turning rays and sparkles behind the new form
+      glory++;
+      ctx.fillStyle = 'rgba(255,236,170,.16)';
+      for (let i = 0; i < 12; i++) {
+        const a = i / 12 * Math.PI * 2 + glory / 120;
+        ctx.beginPath(); ctx.moveTo(120, 60); ctx.lineTo(120 + Math.cos(a) * 200, 60 + Math.sin(a) * 200); ctx.lineTo(120 + Math.cos(a + .14) * 200, 60 + Math.sin(a + .14) * 200); ctx.fill();
+      }
+      for (let i = 0; i < 18; i++) {
+        const k = (glory * 1.5 + i * 37) % 90, a = i * 2.4;
+        ctx.fillStyle = `rgba(255,250,220,${(1 - k / 90).toFixed(2)})`;
+        ctx.fillRect(Math.round(120 + Math.cos(a) * (20 + k)), Math.round(60 + Math.sin(a) * (14 + k * .7)), i % 3 ? 1 : 2, i % 3 ? 1 : 2);
+      }
+    }
     ctx.drawImage(img, 72, 12);
     drawWindow(ctx, 0, 112, 240, 48);
   };
   await fadeTo(0);
   cry(mon.line, mon.stage);
   await tell(`What? ${before} is changing!`);
-  for (let gap = 22; gap > 2; gap -= 2) {
-    img = silhouette(from, '#f8f8f8'); await wait(gap);
-    img = silhouette(to, '#f8f8f8'); await wait(gap);
+  for (let gap = 22, pitch = 220; gap > 2; gap -= 2, pitch *= 1.12) { // faster and higher: the build-up
+    play([['triangle', [pitch, pitch * 1.02], .14, .3, 0]]); img = silhouette(from, '#f8f8f8'); await wait(gap);
+    play([['triangle', [pitch * 1.06, pitch * 1.08], .14, .3, 0]]); img = silhouette(to, '#f8f8f8'); await wait(gap);
   }
+  await wait(20); // one held breath of silence-white
   evolve(mon);
-  img = to;
-  sfx('evolve');
-  await wait(60);
+  await fadeTo(1, 3, '#fff');
+  img = to; glory = 1;
+  sfx('fanfare'); sfx('evolve');
+  musicScene = 'evolved';
+  await fadeTo(0, 30, '#fff');
+  await wait(40);
   cry(mon.line, mon.stage);
   await say(`${before} evolved into ${monName(mon)}!`);
   await fadeTo(1);
@@ -3799,6 +3968,7 @@ async function opening() {
   };
   fade = 0;
   for (; t < OPENING.length - 1; t++) {
+    if (t === OPENING.roars[0] - 40) musicScene = 'ignarok';
     if (OPENING.roars.includes(t)) { roar(); shake = 90; }
     if (OPENING.fire.includes(t)) { fire(); shake = 60; }
     shake--;
