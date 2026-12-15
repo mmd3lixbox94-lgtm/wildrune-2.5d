@@ -302,7 +302,7 @@ function caveFloor(t) {
   for (let i = t.h % 4; i < 4; i++) { const r = hash(t.h & 1023, i), x = r % 13 + 1, y = (r >> 8) % 13 + 1; px('#98848c', x, y + 1, x + 1, y + 1); px('#d4c6bc', x, y); }
   if (t.h % 17 === 5) { px('#8c7884', 5, 9, 6, 9, 7, 9, 8, 9, 9, 8); px('#cfc0ba', 6, 7, 7, 7, 5, 8, 6, 8, 7, 8, 8, 8); }
 }
-const cosy = theme => theme === 'rest' || theme === 'home' || theme === 'hut'; // warm interiors; the lab is cool, the gym is stone
+const cosy = theme => theme === 'rest' || theme === 'home' || theme === 'hut' || theme === 'shop'; // warm interiors; the lab is cool, the gym is stone
 function floor(t) {
   const [base, light, dark] = t.theme === 'gym' ? ['#b4a48c', '#c4b49c', '#98886f'] : cosy(t.theme) ? ['#e0ac78', '#ecbc88', '#c48c5c'] : ['#dce4e8', '#ecf2f4', '#c0ccd6'];
   if (cosy(t.theme)) each((x, y) => y % 4 === 3 ? dark : x === (t.h + (y >> 2) * 7 & 15) ? dark : (hash(y >> 2, t.h & 63) & 3) === 0 ? light : y % 4 === 0 ? light : base); // boards
@@ -382,6 +382,13 @@ const TERRAIN = {
     const [c, stripe, trim, shadow] = cosy(t.theme) ? ['#f8dcc0', '#f4d0b0', '#b87050', '#8c4c3c'] : ['#cce4e8', '#bcd8e0', '#6888a0', '#48607c'];
     each((x, y) => (x & 7) < 3 ? stripe : c);
     if (base) { box(trim, 0, 10, 16, 6); line('#ffffff', 0, 9, 15, 9); line(shadow, 0, 15, 15, 15); line(stripe, 0, 12, 15, 12); } else { box(trim, 0, 0, 16, 2); line(shadow, 0, 2, 15, 2); }
+    if (base && cosy(t.theme) && t.x % 4 === 2) { // a window with a view of the sky
+      box('#6c4834', 3, 0, 10, 9); box('#a8d8f0', 4, 1, 8, 7); box('#d8f0fc', 4, 1, 8, 2); line('#6c4834', 7, 1, 7, 7); line('#6c4834', 4, 4, 11, 4); line('#fff8e8', 3, 8, 12, 8);
+    }
+  },
+  u: t => { // rug, with a border where it ends
+    const end = (dx, dy) => !t.same(dx, dy);
+    each((x, y) => (y < 2 && end(0, -1)) || (y > 13 && end(0, 1)) || (x < 2 && end(-1, 0)) || (x > 13 && end(1, 0)) ? '#6c2c3c' : (x + y & 7) < 2 || (x - y & 7) < 1 ? '#d86070' : '#b04858');
   },
   r: () => { add('#b84450', pg(0, 2, 16, 2, 16, 15, 0, 15)); flat('#f0b078', pg(3, 5, 13, 5, 13, 12, 3, 12)); flat('#d86868', pg(4, 6, 12, 6, 12, 11, 4, 11)); },
 };
@@ -407,7 +414,7 @@ function drawGround(ctx, ch, px0, py0, tick, theme) {
   const [kx, ky] = (wet || ch === 'w') && mask8 === 255 ? [0, 0] : [x & 7, y & 7], kh = wet || ch === 'w' ? h % 5 : h % 97;
   ctx.drawImage(cached(`ground${wet ? '~' : ch}${theme}${kx},${ky},${kh},${mask8},${cast},${f}`, () => paint(16, 16, () => {
     const same = (a, b) => mask8 >> [[0, 1, 2], [3, 8, 4], [5, 6, 7]][b + 1][a + 1] & 1;
-    const t = { x: kx, y: ky, h: hash(kh, 5), f, theme, same, edge: (u, v, sidesOnly) => { // distance to the nearest different neighbour, with rounded corners
+    const t = { x: kx, y: ky, h: hash(kh, 5), f, theme: look(theme), same, edge: (u, v, sidesOnly) => { // distance to the nearest different neighbour, with rounded corners
       const west = same(-1, 0) ? 99 : u + 1, east = same(1, 0) ? 99 : 16 - u, north = same(0, -1) || sidesOnly ? 99 : v + 1, south = same(0, 1) || sidesOnly ? 99 : 16 - v;
       const a = Math.min(west, east), b = Math.min(north, south), R = 12;
       let d = a < R && b < R ? R - Math.hypot(R - a, R - b) : Math.min(a, b);
@@ -524,16 +531,39 @@ const OBJECTS = {
     if (t.h % 4 === 2) { add('#58a860', el(8, 5, 4.4, 3.6)); add('#c86850', pg(5, 8, 12, 8, 11, 13, 6, 13)); } // pot plant
   },
 };
+Object.assign(OBJECTS, {
+  d: t => { // bed
+    const [c, dark] = [['#d86868', '#a84848'], ['#5888c8', '#3c64a0'], ['#68a860', '#48844a']][t.h % 3];
+    box('#5c3c2c', 1, 3, 14, 20); box('#9c6c48', 2, 4, 12, 5); line('#c89068', 2, 4, 13, 4);
+    box('#f4f0e8', 2, 9, 12, 13); box('#ffffff', 4, 10, 8, 3); line('#d8d0c0', 4, 13, 11, 13);
+    box(c, 2, 14, 12, 8); line('#ffffff', 2, 14, 13, 14); line(dark, 2, 21, 13, 21); line(dark, 7, 15, 7, 20);
+  },
+  h: () => { // house plant
+    box('#7c4430', 5, 16, 6, 7); box('#b86848', 4, 15, 8, 2); line('#d88868', 5, 15, 10, 15);
+    add('#3c8048', el(8, 10, 6, 5)); add('#58a858', el(6, 8, 3.4, 3)); add('#58a858', el(10.5, 9, 3, 2.6)); mark('#8cd078', el(6, 7, 1.4, 1));
+  },
+  x: () => { // fireplace
+    box('#8c5040', 0, 2, 16, 21); [6, 10, 14, 18].forEach((y, i) => line('#6c3c30', 0, y, 15, y)); box('#5c3c30', 0, 1, 16, 3); line('#9c6c50', 0, 1, 15, 1);
+    box('#281820', 3, 9, 10, 13); add('#f08030', pg(4, 22, 6, 14, 8, 17, 10, 12, 12, 22)); add('#f8d058', pg(6, 22, 8, 16, 10, 22)); box('#4c3830', 3, 21, 10, 2);
+  },
+  v: t => { // kitchen counter with a pot
+    box('#483848', 0, 6, 16, 18); box('#e8e0d0', 0, 7, 16, 9); line('#ffffff', 0, 7, 15, 7); box('#c8a070', 0, 17, 16, 6); line('#e8e0d0', 0, 17, 15, 17); px('#6c4834', 4, 20, 11, 20);
+    if (t.h % 2) { box('#404048', 3, 10, 10, 5); box('#7088a0', 4, 6, 8, 6); line('#a8c0d8', 4, 6, 11, 6); } else { add('#e8e8f0', el(8, 11, 4, 2)); add('#d86858', el(7, 10, 1.4, 1)); add('#68a860', el(9.5, 10.5, 1.4, 1)); }
+  },
+  q: () => { // healing pool
+    add('#8c8494', el(8, 15, 8, 6.5)); add('#b0a8b8', el(8, 14, 7.4, 5.6)); add('#3a90b0', el(8, 15, 6, 4.2)); add('#5cc8e0', el(8, 14.5, 4.6, 3)); mark('#d8f8ff', el(6, 13.6, 1.6, .8));
+  },
+});
 const SWAY = { T: 13, b: 15, g: 19, R: 18 }; // rows of the 24 that lean with the wind
 const halo = r => cached('halo' + r, () => paint(r * 2 + 1, r * 2 + 1, () => flat('#b0fff0', el(r, r, r))));
 function drawObject(ctx, ch, x, y, theme, tick = 0) {
   if (ch !== 'T' && !OBJECTS[ch]) return;
-  const tx = x / 16, ty = y / 16, h = hash(tx, ty), v = h % 12, t = { theme, h: h % 41, w: tileAtMap(theme, tx - 1, ty) === ch, e: tileAtMap(theme, tx + 1, ty) === ch };
+  const tx = x / 16, ty = y / 16, h = hash(tx, ty), v = h % 12, t = { theme: look(theme), h: h % 41, w: tileAtMap(theme, tx - 1, ty) === ch, e: tileAtMap(theme, tx + 1, ty) === ch };
   const c = ch === 'T' ? cached('tree' + v, () => paint(24, 24, () => tree(v), v > 7)) : cached(`object${ch}${theme}${t.h}${t.w}${t.e}`, () => paint(16, 24, () => OBJECTS[ch](t)));
   if (ch === 'T') x += (h >> 4) % 3 - 5;
-  if (ch === 'c' || ch === 'm' && theme === 'cave') { // breathing glow
+  if (ch === 'c' || ch === 'q' || ch === 'm' && look(theme) === 'cave') { // breathing glow
     ctx.globalAlpha = .13 + .07 * Math.sin(tick / 40 + h % 7);
-    (ch === 'c' ? [13, 9] : [9, 6]).forEach(r => ctx.drawImage(halo(r), x + 8 - r, y + (ch === 'c' ? 5 : 9) - r));
+    (ch === 'm' ? [9, 6] : [13, 9]).forEach(r => ctx.drawImage(halo(r), x + 8 - r, y + (ch === 'm' ? 9 : ch === 'q' ? 7 : 5) - r));
     ctx.globalAlpha = 1;
   }
   const lean = SWAY[ch] ? wind(tx, ty, tick) : 0, bob = ch === 'i' && Math.sin(tick / 45 + h % 9) > .4 ? 1 : 0;
@@ -608,11 +638,19 @@ const wrap = (v, size) => (v % size + size) % size;
 const cloudShadow = i => cached('cloudShadow' + i, () => paint(150, 80, () => flat('#182050', ...[[el(50, 44, 42, 20), el(88, 34, 38, 24), el(108, 50, 36, 18)], [el(60, 36, 50, 18), el(84, 52, 44, 16)], [el(72, 40, 34, 26), el(40, 48, 32, 16), el(112, 44, 30, 14)]][i])));
 const dot = (r, color) => cached(`dot${r}${color}`, () => paint(r * 2 + 1, r * 2 + 1, () => flat(color, el(r, r, r - .2))));
 function drawAmbient(ctx, theme, tick, camX, camY) {
+  const fx = MAPS[theme]?.fx;
   const at = (c, x, y, alpha = 1) => { ctx.globalAlpha = alpha; ctx.drawImage(c, Math.round(x), Math.round(y)); ctx.globalAlpha = 1; };
   const speck = (color, x, y, w = 1, h = 1, alpha = 1) => { ctx.globalAlpha = alpha; ctx.fillStyle = color; ctx.fillRect(Math.round(x), Math.round(y), w, h); ctx.globalAlpha = 1; };
   // fn(x, y, seed) for one resident per world cell near the screen, in screen space
   const residents = (size, fn) => { for (let j = Math.floor(camY / size) - 1; j * size < camY + 160 + size; j++) for (let i = Math.floor(camX / size) - 1; i * size < camX + 240 + size; i++) { const h = hash(i + 500, j + 900); fn(i * size + h % size - camX, j * size + (h >> 9) % size - camY, h); } };
-  if (theme === 'cave') {
+  if (fx === 'fog') { for (let i = 0; i < 8; i++) speck('#eef4f0', 0, wrap(i * 27 + tick * .05, 200) - 30, 240, 14 + i % 3 * 8, .12); return; }
+  if (fx === 'ash') {
+    for (let i = 0; i < 18; i++) speck('#c8c0c0', wrap(i * 53 + Math.sin(tick / 50 + i) * 8 - camX, 240), wrap(i * 41 + tick * (.2 + i % 3 * .06) - camY, 160), 1, 1, .5);
+    for (let i = 0; i < 6; i++) speck('#ffa040', wrap(i * 89 + Math.sin(tick / 30 + i) * 5 - camX, 240), wrap(i * 67 - tick * (.3 + i % 2 * .15) - camY, 160), 1, 1, .8);
+    return;
+  }
+  if (fx === 'wind') { for (let i = 0; i < 9; i++) speck('#ffffff', wrap(i * 71 + tick * (2.2 + i % 3 * .6) - camX, 300) - 30, wrap(i * 43 - camY * .3, 160), 8 + i % 4 * 4, 1, .35); return; }
+  if (look(theme) === 'cave') {
     for (let i = 0; i < 16; i++) speck('#e8d8e8', wrap(i * 61 + Math.sin(tick / 90 + i) * 14 - camX, 240), wrap(i * 37 - tick * (.05 + i % 4 * .02) - camY, 160), 1, 1, .2 + .2 * Math.sin(tick / 50 + i * 2));
     residents(96, (x, y, h) => { // a drop falls, then a ring spreads
       if (!'_~'.includes(tileAtMap(theme, Math.floor((x + camX) / 16), Math.floor((y + camY) / 16)) ?? '#')) return;
@@ -658,8 +696,8 @@ function drawRune(ctx, x, y, open = false) {
 }
 
 function drawBattleBack(ctx, theme) {
-  const kind = theme === 'cave' || theme === 'gym' ? theme : 'field';
-  ctx.drawImage(cached('battle' + kind, () => paint(240, 112, () => {
+  const kind = look(theme) === 'cave' || look(theme) === 'gym' ? look(theme) : 'field';
+  ctx.drawImage(cached('battle' + kind + (MAPS[theme]?.tint ?? ''), () => paint(240, 112, () => {
     const bands = (colors, y, h) => colors.forEach((c, i) => box(c, 0, y + i * h, 240, h));
     const platform = (edge, top, light) => [[184, 74, 46, 9], [60, 110, 60, 13]].forEach(([x, y, rx, ry]) => { flat(edge, el(x, y + 2, rx, ry)); flat(top, el(x, y, rx, ry)); flat(light, el(x, y - 1, rx - 6, ry - 3)); });
     if (kind === 'field') {

@@ -6,7 +6,7 @@ for (const f of ['data.js', 'rules.js', 'game.js']) vm.runInThisContext(fs.readF
 vm.runInThisContext(`(assert) => {
   const entry = MAPS.town.warps.find(w => w.to === 'route'), fresh = () => ({ ...newGame(), name: 'Kai' });
   const good = () => ({ ...fresh(), map: 'route', x: entry.tx, y: entry.ty, starter: 'fire', flags: { starter: true, pim: true }, coins: 320,
-    items: { rune: 4, salve: 99 }, party: [makeMon('fire', 12), makeMon('stone', 50)], box: [makeMon('storm', 3)] });
+    items: { ...fresh().items, rune: 4, salve: 99 }, party: [makeMon('fire', 12), makeMon('stone', 50)], box: [makeMon('storm', 3)] });
   const read = s => readSave(JSON.stringify(s));
 
   // Round trips: a fresh game, a game in progress, a full team and storage, and an evolution still waiting
@@ -42,7 +42,8 @@ vm.runInThisContext(`(assert) => {
   set('dir', undefined, 'north', '__proto__', ['up']);
   // A spot that is now a tree, or off the map, keeps the progress and starts in town
   for (const spot of [{ x: 0, y: 0 }, { x: 999, y: 999 }]) assert.deepStrictEqual(read({ ...late, ...spot }), { ...late, map: 'town', ...MAPS.town.start });
-  set('coins', ...counts); set('items', undefined, null, [], 3); set('items.rune', ...counts, 100);
+  set('coins', ...counts); set('items', undefined, null, [], 3); set('items.rune', ...counts.slice(1), 100);
+  { const old = good(); delete old.items.great; assert.strictEqual(read(old).items.great, 0); } // a save from before an item existed
   set('flags', undefined, null, [], 'x', {}, { starter: 1 }, { starter: true, moon: true }, { starter: true, constructor: true }, { starter: true, sable: true }, { starter: true, badge: true });
   bad('proto flag', s => JSON.stringify(s).replace('"pim":true', '"__proto__":true'));
   set('starter', undefined, null, 'storm', '__proto__', 1);

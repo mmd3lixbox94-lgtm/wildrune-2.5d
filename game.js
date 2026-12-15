@@ -25,12 +25,12 @@ function readSave(text) {
   need(int(s.coins, 0, MAX_COINS) && isObj(s.items), badBag);
   const items = {};
   for (const k in ITEMS) {
-    need(own(s.items, k) && int(s.items[k], 0, MAX_ITEM), badBag);
-    items[k] = s.items[k];
+    need(!own(s.items, k) || int(s.items[k], 0, MAX_ITEM), badBag); // items newer than the save start at 0
+    items[k] = s.items[k] ?? 0;
   }
 
   const trainers = Object.values(MAPS).flatMap(m => m.npcs).filter(n => n.trainer), flags = {};
-  const known = ['starter', ...trainers.flatMap(n => n.gives ? [n.id, n.gives] : [n.id])];
+  const known = ['starter', ...trainers.flatMap(n => n.gives ? [n.id, n.gives] : [n.id]), ...Object.values(MAPS).flatMap(m => m.boss ? [m.boss.flag] : [])];
   need(isObj(s.flags), badFlags);
   for (const k of Object.keys(s.flags)) {
     need(known.includes(k) && s.flags[k] === true, badFlags);
@@ -60,7 +60,7 @@ function readSave(text) {
   return { version: 1, name: s.name, ...spot, dir: s.dir, starter: s.starter, flags, coins: s.coins, items, party, box };
 }
 
-const newGame = () => ({ version: 1, name: '', map: 'town', ...MAPS.town.start, dir: 'down', starter: null, flags: {}, coins: 200, items: { rune: 0, salve: 0 }, party: [], box: [] });
+const newGame = () => ({ version: 1, name: '', map: 'town', ...MAPS.town.start, dir: 'down', starter: null, flags: {}, coins: 200, items: Object.fromEntries(Object.keys(ITEMS).map(k => [k, 0])), party: [], box: [] });
 
 // Loop and input --------------------------------------------------------------------------------
 const KEYS = {
@@ -334,28 +334,40 @@ const itemInfo = i => {
 // The bag: resolves to an item the player has, or undefined.
 async function pickItem(at = 0) {
   for (;;) {
-    at = await choose([...ITEM_IDS.map(id => [ITEMS[id].name, 'x' + S.items[id]]), 'Back'], { x: 140, y: 68, w: 100, at, info: itemInfo });
+    at = await choose([...ITEM_IDS.map(id => [ITEMS[id].name, 'x' + S.items[id]]), 'Back'], { x: 128, y: 4, w: 112, at, info: itemInfo });
     const id = ITEM_IDS[at];
     if (!id || S.items[id]) return id;
     await say(`You have no ${ITEMS[id].name.toLowerCase()}s left.`);
   }
 }
-async function useSalve() {
-  const mon = S.party[await pickMon(S.party)];
+// A salve or a revive herb on one Runekin of the team. Returns true if it was used.
+async function useHeal(id) {
+  const mon = S.party[await pickMon(S.party)], item = ITEMS[id];
   if (!mon) return false;
-  const gain = Math.min(SALVE_HP, stat(mon, 'hp') - mon.hp);
-  if (!alive(mon)) { await say(`${monName(mon)} has fainted. Only a rest can help.`); return false; }
+  const max = stat(mon, 'hp');
+  if (item.revive && alive(mon)) { await say(`${monName(mon)} has not fainted.`); return false; }
+  if (item.heal && !alive(mon)) { await say(`${monName(mon)} has fainted. A REVIVE HERB or a rest can help.`); return false; }
+  const gain = item.revive ? Math.max(1, Math.floor(max * item.revive)) : Math.min(item.heal, max - mon.hp);
   if (!gain) { await say(`${monName(mon)} is already at full HP.`); return false; }
-  S.items.salve--;
+  S.items[id]--;
   mon.hp += gain;
   sfx('heal');
-  await say(`${monName(mon)} recovered ${gain} HP.`, !!B);
+  await say(item.revive ? `${monName(mon)} woke up!` : `${monName(mon)} recovered ${gain} HP.`, !!B);
   return true;
 }
 async function bagScreen() {
   for (let id; (id = await pickItem(ITEM_IDS.indexOf(id)));) {
-    if (id === 'rune') await say('Throw it at a wild Runekin during a battle.');
-    else if (S.party.length) await useSalve();
+    if (ITEMS[id].bind) await say('Throw it at a wild Runekin during a battle.');
+    else if (id === 'hush') { S.items.hush--; hush = 150; sfx('confirm'); await say('The bell rings softly. Wild Runekin will keep away for a while.'); }
+    else if (id === 'feather') {
+      if (!outdoors()) { await say('You need open sky to use it.'); continue; }
+      S.items.feather--;
+      await say('The WAYFEATHER lifts you into the sky!');
+      await fadeTo(1);
+      enterMap('town', 32, 13, 'down');
+      await fadeTo(0);
+      return;
+    } else if (S.party.length) await useHeal(id);
     else await say('You have no Runekin yet.');
   }
 }
@@ -422,7 +434,9 @@ async function loadFile() {
 const here = () => MAPS[S.map];
 const tileAt = (x, y) => here().rows[y]?.[x] ?? '#';
 const npcAt = (x, y) => npcs.find(n => n.x === x && n.y === y);
-const isOpen = (x, y) => WALKABLE.includes(tileAt(x, y)) && !npcAt(x, y);
+// the boss takes up three tiles until it is caught
+const bossAt = (x, y) => { const b = here().boss; return !!b && !S.flags[b.flag] && y === b.y && Math.abs(x - b.x) <= 1; };
+const isOpen = (x, y) => WALKABLE.includes(tileAt(x, y)) && !npcAt(x, y) && !bossAt(x, y);
 const place = (who, x, y, dir) => Object.assign(who, { x, y, dir, px: x * 16, py: y * 16, frame: 0, foot: 0 });
 
 function enterMap(map, x, y, dir) {
@@ -478,6 +492,7 @@ function drawSky(night, dusk, height) { // night blue over everything outdoors, 
 const duskness = () => { const h = hour(); return h >= 16.5 && h < 20.5 ? Math.sin((h - 16.5) / 4 * Math.PI) : 0; };
 
 // The lead Runekin walks one tile behind the player. Its small sprite is its battle picture shrunk down, so it is clearly the same Runekin.
+let hush = 0; // steps left on a HUSH BELL
 let F = null; // { x, y, px, py, dir, steps }
 const tiny = {};
 function followerPic(mon, dir) {
@@ -544,9 +559,12 @@ function drawWorld() {
         drawText(ctx, '!', px + 7, py - 21, '#d02818', null);
       }
     }
+    const boss = m.boss && !S.flags[m.boss.flag] && m.boss.y === y && monSprite(m.boss.line, 0);
+    if (boss) ctx.drawImage(boss, m.boss.x * 16 - 16, y * 16 - 34 + Math.round(Math.sin(tick / 40) * 1.5), 48, 48);
     if (m.rows[y]) for (let x = Math.max(0, x0 - 1); x <= Math.min(m.rows[0].length - 1, x1 + 1); x++) drawObject(ctx, m.rows[y][x], x * 16, y * 16, S.map, tick); // trees lean over their neighbours
   }
   ctx.restore();
+  tint(ctx, m.tint, 240, 160);
   if (typeof drawAmbient === 'function') drawAmbient(ctx, S.map, tick, cx, cy);
   if (outdoors(m)) drawSky(nightness(), duskness(), 160);
   if (m.dark && !effects?.level) { // the effects light the cave themselves
@@ -639,7 +657,7 @@ async function world() {
     idle = false;
     P.dir = dir;
     const x = P.x + DIRS[dir][0], y = P.y + DIRS[dir][1], warp = warpAt(x, y);
-    if (warp?.need && !S.flags[warp.need]) {
+    if (warp?.need && ![].concat(warp.need).every(f => S.flags[f])) {
       P.frame = 0;
       await say(warp.deny);
       held.clear(); // a key still down must not ask again
@@ -669,8 +687,9 @@ async function arrive(warp) {
   }
   for (const n of npcs) if (n.trainer && !S.flags[n.id] && sees(n)) { await trainerSpots(n); return true; }
   const wild = here().wild;
+  if (hush > 0 && !--hush) await say('The HUSH BELL has gone quiet.');
   if (grace > 0) grace--;
-  else if (wild && tileAt(P.x, P.y) === wild.tile && Math.random() < wild.rate) {
+  else if (wild && !hush && tileAt(P.x, P.y) === wild.tile && Math.random() < wild.rate) {
     const [lo, hi] = wild.levels;
     P.frame = 0;
     await fight([makeMon(pick(wild.night && nightness() > .5 ? wild.night : wild.lines), lo + Math.floor(Math.random() * (hi - lo + 1)))]);
@@ -716,21 +735,40 @@ async function challenge(n) {
   if (n.gives === 'stone') await say('You received the ECHO STONE!');
   if (n.gives === 'badge') {
     await say('You earned the FERNHOLLOW BADGE!');
-    await say('Congratulations! You have finished this first slice of Wildrune. The world stays open, so keep exploring, catching and training.');
+    await say('Word travels fast: the marsh warden on the west side of Route 1 will now let you into MISTMARSH.');
   }
+  if (n.gives === 'emberbadge') await say('You earned the EMBER BADGE!');
+  if (n.gives?.startsWith('shard')) await say(`You received a RUNE SHARD! (${['shard1', 'shard2', 'shard3'].filter(f => S.flags[f]).length} of 3)`);
   await speak(n.id, `${t.name}: ${t.after}`);
   return true;
+}
+
+async function bossFight(b) {
+  cry(b.line, 0);
+  await say('The ground shakes. IGNAROK rises from the magma!');
+  const result = await fight([makeMon(b.line, b.level)]);
+  if (result === 'caught') S.flags[b.flag] = true;
+  else if (result) await say('IGNAROK sinks back into the magma. It will rise again...');
 }
 
 async function interact() {
   const x = P.x + DIRS[P.dir][0], y = P.y + DIRS[P.dir][1], n = npcAt(x, y), sign = here().signs?.[x + ',' + y];
   P.frame = 0;
   if (sign) return say(sign);
+  if (bossAt(x, y)) return bossFight(here().boss);
   if (!n) return;
   const was = n.dir;
   n.dir = TURN[P.dir];
   if (n.role === 'prof') await professor();
   else if (n.role === 'keeper') await keeper();
+  else if (n.role === 'healer') {
+    if (S.party.length) { S.party.forEach(healMon); sfx('heal'); }
+    for (const line of n.lines) await speak(n.id, line);
+  } else if (n.role === 'clerk') {
+    await speak('clerk', 'Welcome to the SHOP! Take a look around.');
+    await shop();
+    await speak('clerk', 'Come again!');
+  }
   else if (!n.trainer) for (const l of n.lines) await speak(n.id, l);
   else if (S.flags[n.id]) await speak(n.id, `${n.trainer.name}: ${n.trainer.after}`);
   else await challenge(n);
@@ -770,21 +808,20 @@ async function professor() {
 async function keeper() {
   await speak('keeper', 'Welcome to the REST HOUSE!');
   for (;;) {
-    const i = await ask('How can I help you?', ['Heal', 'Shop', 'Storage', 'Leave'], 'keeper');
+    const i = await ask('How can I help you?', ['Heal', 'Storage', 'Leave'], 'keeper');
     if (i === 0) {
       if (!S.party.length) { await speak('keeper', 'You have no Runekin yet. See the Professor in the LAB.'); continue; }
       S.party.forEach(healMon);
       sfx('heal');
       await speak('keeper', 'Your Runekin are fully rested.');
-    } else if (i === 1) await shop();
-    else if (i === 2) await storage();
+    } else if (i === 1) await storage();
     else return speak('keeper', 'Take care out there!');
   }
 }
 
 async function shop() {
   for (let i = 0; ;) {
-    i = await choose([...ITEM_IDS.map(id => [ITEMS[id].name, '' + ITEMS[id].price]), 'Done'], { x: 140, y: 68, w: 100, at: i, info: itemInfo });
+    i = await choose([...ITEM_IDS.map(id => [ITEMS[id].name, '' + ITEMS[id].price]), 'Done'], { x: 128, y: 4, w: 112, at: i, info: itemInfo });
     const id = ITEM_IDS[i];
     if (!id) return;
     if (S.coins < ITEMS[id].price) await say('You do not have enough coins.');
@@ -889,12 +926,17 @@ function drawInfo(side, x, y, own) {
 }
 // The battle scene is built from the zone's own map tiles, so a fight looks like the place you walked in.
 const scenes = {};
+// a zone's colour wash: multiply keeps the pixels and shifts the mood
+function tint(g, color, w, h) {
+  if (!color) return;
+  g.globalCompositeOperation = 'multiply'; g.fillStyle = color; g.fillRect(0, 0, w, h); g.globalCompositeOperation = 'source-over';
+}
 function battleScene(theme) {
   const m = MAPS[theme] ?? MAPS.route, c = makeCanvas(240, 112), g = c.getContext('2d'), wild = m.wild?.tile;
   drawBattleBack(g, theme);
-  if (!m.dark && theme !== 'gym' && !outdoors(m)) return c; // indoors keeps the plain room
+  if (!m.dark && look(theme) !== 'gym' && !outdoors(m)) return c; // indoors keeps the plain room
   if (outdoors(m)) for (let i = 0; i < 19; i++) drawObject(g, 'T', i * 14 - 10 + i * 7 % 5, 30 + i * 5 % 7, theme, 0); // a tree line on the horizon
-  const good = m.dark ? '_mycoy' : theme === 'gym' ? 'f' : 'w.,glmyb';
+  const good = m.dark ? '_mycoy' : look(theme) === 'gym' ? 'f' : 'w.,glmyb';
   let best = [0, 0], top = -1e9; // the piece of this map with the most open ground; the wild tile counts double
   for (let y = 0; y + 4 <= m.rows.length; y++) for (let x = 0; x + 15 <= m.rows[0].length; x++) {
     let n = 0;
@@ -906,6 +948,7 @@ function battleScene(theme) {
   each((t, x, y) => drawGround(g, t, x, y, 0, theme));
   each((t, x, y) => drawObject(g, t, x, y, theme, 0));
   g.restore();
+  tint(g, m.tint, 240, 112);
   g.fillStyle = 'rgba(20,16,40,.3)'; // a soft ground shadow under each Runekin
   for (const [x, y, rx, ry] of [[184, 76, 44, 9], [60, 108, 58, 12]]) for (let k = -ry; k <= ry; k++) { const half = Math.round(rx * Math.sqrt(1 - (k / ry) ** 2)); g.fillRect(x - half, y + k, half * 2, 1); }
   return c;
@@ -1035,17 +1078,17 @@ async function grow(mon, side) {
 }
 
 // Returns true if the foe is caught.
-async function throwRune() {
+async function throwRune(id = 'rune') {
   const mon = B.foe.mon, r = { x: 60, y: 90, open: false };
-  S.items.rune--;
-  await tell('You threw a RUNE!');
+  S.items[id]--;
+  await tell(`You threw a ${ITEMS[id].name.toUpperCase()}!`);
   B.rune = r;
   for (let i = 0; i <= 24; i++) { r.x = 60 + 124 * i / 24; r.y = 90 - 45 * i / 24 - Math.sin(Math.PI * i / 24) * 30; await step(); }
   r.open = true; B.foe.white = true;
   await wait(12);
   r.open = false; B.foe.white = false; B.foe.hide = true;
   while (r.y < 70) { r.y += 2; await step(); }
-  const caught = Math.random() < catchChance(mon);
+  const caught = Math.random() < Math.min(1, catchChance(mon) * ITEMS[id].bind);
   for (let shakes = caught ? 3 : Math.floor(Math.random() * 3); shakes > 0; shakes--) {
     await wait(16);
     sfx('cursor');
@@ -1108,11 +1151,12 @@ async function playerTurn() {
       if (slot) await tell('No PP left for that move!');
     } else if (at === 1) {
       const id = await pickItem();
-      if (id === 'salve' && await useSalve()) { await drain(); return {}; }
-      if (id !== 'rune') continue;
+      if ((ITEMS[id]?.heal || ITEMS[id]?.revive) && await useHeal(id)) { await drain(); return {}; }
+      if (id && !ITEMS[id].bind) { if (ITEMS[id].heal == null && !ITEMS[id].revive) await tell('That cannot be used in battle.'); continue; }
+      if (!id) continue;
       if (B.trainer) await tell("You cannot bind another trainer's Runekin!");
       else if (S.party.length === 6 && S.box.length >= MAX_BOX) await tell('Your team and storage are both full!');
-      else return await throwRune() ? { end: 'caught' } : {};
+      else return await throwRune(id) ? { end: 'caught' } : {};
     } else if (at === 2) {
       const next = await pickFighter(true);
       if (!next) continue;
@@ -1182,7 +1226,7 @@ async function fight(foes, trainer = null) {
   }
   await fadeTo(0);
   if (lost) await say('You made it back safely, and your Runekin are fully rested. Try again when you are ready!');
-  return !lost;
+  return !lost && result; // true-ish unless lost: 'won', 'caught' or 'ran'
 }
 
 async function evolution(mon) {

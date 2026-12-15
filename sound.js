@@ -206,13 +206,13 @@ Object.assign(TRACKS, {
 SFX.fanfare = [[262, 'triangle', .9], [523, 'sawtooth', .45], [659, 'sawtooth', .38], [784, 'sawtooth', .38], [1047, 'pulse', .25], [131, 'triangle', .9]]
   .map(([f, wave, vol]) => [wave === 'pulse' ? 'square' : wave, [f, f * 1.003], 1.8, vol, 0]);
 for (const t of Object.values(TRACKS)) t.bars ||= t.mel.split('|').map(b => b.trim().split(/\s+/));
-const ZONE_TRACK = { town: 'town', route: 'route', cave: 'cave', gym: 'gym' }; // other maps are indoors
+const ZONE_TRACK = { town: 'town', route: 'route', cave: 'cave', gym: 'gym', mistmarsh: 'cave', cinderpeak: 'route', skyreach: 'route', hollow: 'ignarok', forgegym: 'gym' }; // other maps are indoors
 
 let musicScene = 'title'; // set by game.js for the scenes that are not the world or a battle
 let band = null, echoSend = null, pulses = {}, playing = '', step8 = 0, nextAt = 0;
 
 function currentTrack() {
-  if (view === drawBattle && B) return !B.trainer ? 'wild' : B.trainer.id === 'brann' ? 'leader' : 'trainer';
+  if (view === drawBattle && B) return !B.trainer ? (B.foe.mon.line === 'ignarok' ? 'ignarok' : 'wild') : ['brann', 'cinda', 'sable2'].includes(B.trainer.id) ? 'leader' : 'trainer';
   if (view === drawWorld && S) return ZONE_TRACK[S.map] || 'indoor';
   return musicScene;
 }

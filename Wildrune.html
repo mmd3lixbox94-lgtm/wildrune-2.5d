@@ -122,18 +122,23 @@ const NATURES = {
   Wild: ['atk', 'spd'], Nimble: ['spd', 'atk'], Calm: [null, null],
 };
 
+// bind: catch power; heal: HP restored; revive: share of HP a fainted Runekin wakes with
 const ITEMS = {
-  rune:  { name: 'Rune', price: 60, info: 'Binds a wild Runekin to you.' },
-  salve: { name: 'Salve', price: 80, info: 'Restores 40 HP.' },
+  rune:    { name: 'Rune', price: 60, info: 'Binds a wild Runekin to you.', bind: 1 },
+  great:   { name: 'Great Rune', price: 150, info: 'Binds wild Runekin more easily.', bind: 1.6 },
+  salve:   { name: 'Salve', price: 80, info: 'Restores 40 HP.', heal: 40 },
+  big:     { name: 'Big Salve', price: 200, info: 'Restores 120 HP.', heal: 120 },
+  revive:  { name: 'Revive Herb', price: 300, info: 'Wakes a fainted Runekin with half its HP.', revive: .5 },
+  hush:    { name: 'Hush Bell', price: 150, info: 'Wild Runekin keep away for 150 steps.' },
+  feather: { name: 'Wayfeather', price: 120, info: 'Flies you back to the Fernhollow REST HOUSE.' },
 };
-const SALVE_HP = 40;
 const COUNTER = { fire: 'water', water: 'leaf', leaf: 'fire' }; // the rival's pick against your starter
 
 // Tiles: . grass  , flowers  w tall grass  p path  T tree  ~ water  F fence  S sign  B building  D door
 //        # rock  C cave mouth  _ cave floor  e cave exit  o boulder
 //        b bush  L lamp  n bench  k crates  l log  y stone  c crystal  i lily pad  R reeds  m mushrooms  g ferns
-//        W wall  f floor  s shelf  t table  r exit mat
-const WALKABLE = '.,wpDC_efrmg';
+//        W wall  f floor  s shelf  t table  r exit mat  d bed  h house plant  x fireplace  v kitchen counter  u rug  q healing pool
+const WALKABLE = '.,wpDC_efrmgu';
 const person = (hair, shirt, pants, hat) => ({ hair, shirt, pants, hat });
 
 const MAPS = {
@@ -155,11 +160,11 @@ const MAPS = {
     'TTy..l...pppppppppppppppppppppppppppT...T.TT',
     'TT.g...g.ppppppppppppppppppppppppppp.,b,.gTT',
     'TT.b.g...L.g..g.g....pp..n.....gg..L....g.TT',
-    'TT.....,,,ggBB.FFFFF.ppgFFFFF..b....,,,,.mTT',
-    'TTTT...,,,l.BB.,,,,,Lpp.,,,,,....mT.,,,,..TT',
-    'TTTT...,,,..g..,,,,,,pp.,,,BBB......,,,,lgTT',
-    'TTTTg..gb...b..,,,,,gpp.,,,BBBn...........TT',
-    'TTTT..b..g.g......gg.pp,.g.BBB.......TT...TT',
+    'TT..BBBBB,ggBB.FFFFF.ppgFFFFF..b....,,,,.mTT',
+    'TTTTBBBBB,l.BB.,,,,,Lpp.,,,,,....mT.,,,,..TT',
+    'TTTTBBBBB,..g..,,,,,,pp.,,,BBB......,,,,lgTT',
+    'TTTTBBDBB...b..,,,,,gpp.,,,BBBn...........TT',
+    'TTT.S.ppppppppppppppppp,.g.BBB.......TT...TT',
     'TTTT..g..BBBBBg...g..ppL..ng..BBBBB...g...TT',
     'TTTT..b.bBBBBBb....n.pp.....gbBBBBBb......TT',
     'TTTT.gg.bBBBBBk..g...pp.T.T..bBBBBBb...m.gTT',
@@ -179,13 +184,14 @@ const MAPS = {
     'TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT',
     'TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT'],
     buildings: [{ x: 9, y: 9, roof: '#5878c0', label: 'LAB' }, { x: 30, y: 9, roof: '#d85858', label: 'REST' }, { x: 9, y: 22, roof: '#58a070', label: 'HOME' },
-      { x: 30, y: 22, roof: '#907050', label: 'GYM' }, { x: 30, y: 31, roof: '#8868a8', label: 'HUT' }],
+      { x: 30, y: 22, roof: '#907050', label: 'GYM' }, { x: 30, y: 31, roof: '#8868a8', label: 'HUT' },
+      { x: 4, y: 17, roof: '#e0a030', label: 'SHOP' }],
     features: [{ type: 'fountain', x: 27, y: 19 }, { type: 'well', x: 12, y: 17 }],
     warps: [
       ...[21, 22].map(x => ({ x, y: 0, to: 'route', tx: x, ty: 67, need: 'starter', deny: 'Wild Runekin live out there! Visit the Professor in the LAB first.' })),
-      { x: 11, y: 12, to: 'lab', tx: 5, ty: 6 }, { x: 32, y: 12, to: 'rest', tx: 5, ty: 6 }, { x: 11, y: 25, to: 'home', tx: 5, ty: 6 }, { x: 32, y: 34, to: 'hut', tx: 5, ty: 6 },
+      { x: 11, y: 12, to: 'lab', tx: 5, ty: 6 }, { x: 32, y: 12, to: 'rest', tx: 5, ty: 6 }, { x: 11, y: 25, to: 'home', tx: 5, ty: 6 }, { x: 32, y: 34, to: 'hut', tx: 5, ty: 6 }, { x: 6, y: 20, to: 'shop', tx: 5, ty: 6 },
       { x: 32, y: 25, to: 'gym', tx: 5, ty: 8, need: 'stone', deny: 'The door is sealed. A slot in it is shaped like an ECHO STONE...' }],
-    signs: { '8,13': "The Professor's LAB", '29,13': 'REST HOUSE - Healing, supplies and storage', '8,26': 'Your HOME', '29,26': 'FERNHOLLOW GYM - Leader Brann, the Living Mountain', '29,34': "Old Marlow's HUT", '23,3': 'NORTH: Route 1 and Echo Cave' },
+    signs: { '8,13': "The Professor's LAB", '29,13': 'REST HOUSE - Healing and storage', '4,21': 'FERNHOLLOW SHOP - Runes, salves and travel goods', '8,26': 'Your HOME', '29,26': 'FERNHOLLOW GYM - Leader Brann, the Living Mountain', '29,34': "Old Marlow's HUT", '23,3': 'NORTH: Route 1 and Echo Cave' },
     npcs: [
       { id: 'kid', x: 18, y: 26, dir: 'down', look: person('#c87830', '#e8c840', '#5068a0'), lines: ['Hold SHIFT or X to run!', 'Runekin here evolve THREE times. My cousin has seen a final form!'] },
       { id: 'gran', x: 28, y: 29, dir: 'left', look: { ...person('#d8d8e0', '#9868b0', '#685078'), long: true }, lines: ['Brann only opens the GYM to those who carry an ECHO STONE.', "You'd find one deep in the cave, north of the route."] },
@@ -215,7 +221,7 @@ const MAPS = {
     'TT....wwwwwg..........T.b.pp...ggwwwww..l.TT',
     'TTy..wwwwwww.......,......pp.l..wwwwwww...TT',
     'TT..wwwwwwwwwg.gpppppppppppp...wwwwwwwww.gTT',
-    'TT..wwwwwwwww...pppppppppppp...wwwwwwwww..TT',
+    'TT..wwwwwwwww...pppppppppppp...wwwwwwwww..pp',
     'TT,gwwwwwwwww...ppg.wwwww....b.wwwwwwwww..TT',
     'TT...wwwwwww...,ppggwwwww.....g.wwwwwww..,TT',
     'TT....wwwww....,pp.gwwwww........wwwwwR~..TT',
@@ -245,7 +251,7 @@ const MAPS = {
     'TT..wwwwwww.pp....wwwwwwww......gg.wwwww..TT',
     'TT...wwwww..pp...wwwwwwwwwwg..g..g..www...TT',
     'TTg......g..pp..T.wwwwwwww..Tyg...g....g..TT',
-    'TTl....lg..,pp.g...m............,........yTT',
+    'ppp....lg..,pp.g...m............,........yTT',
     'TTTTTTTTTTwwppwwTTTTTTTTTTTTTTTTTTTTTTTTTTTT',
     'TTTTTTTTTTwwppwwTTTTTTTTTTTTTTTTTTTTTTTTTTTT',
     'TT....T.l...ppg..g..l...,.gl.....lg.....b.TT',
@@ -264,8 +270,10 @@ const MAPS = {
     'TT...........mg......pp.....g.y...gym.....TT',
     'TTTTTTTTTTTTTTTTTTTTTppTTTTTTTTTTTTTTTTTTTTT',
     'TTTTTTTTTTTTTTTTTTTTTppTTTTTTTTTTTTTTTTTTTTT'],
-    warps: [...[21, 22].map(x => ({ x, y: 69, to: 'town', tx: x, ty: 1 })), { x: 22, y: 1, to: 'cave', tx: 22, ty: 41 }],
-    signs: { '20,65': 'ROUTE 1 - SOUTH: Fernhollow  NORTH: Echo Cave', '21,5': 'ECHO CAVE - Tough Runekin inside!' },
+    warps: [...[21, 22].map(x => ({ x, y: 69, to: 'town', tx: x, ty: 1 })), { x: 22, y: 1, to: 'cave', tx: 22, ty: 41 },
+      { x: 0, y: 51, to: 'mistmarsh', tx: 34, ty: 14, need: 'badge', deny: "A marsh warden blocks the way: 'Only trainers with the FERNHOLLOW BADGE may enter Mistmarsh.'" },
+      { x: 43, y: 21, to: 'skyreach', tx: 1, ty: 15, need: 'emberbadge', deny: 'A fierce wind pushes you back. Only holders of the EMBER BADGE can brave the Skyreach cliffs.' }],
+    signs: { '20,65': 'ROUTE 1 - SOUTH: Fernhollow  NORTH: Echo Cave  WEST: Mistmarsh  EAST: Skyreach Ruins', '21,5': 'ECHO CAVE - Tough Runekin inside!' },
     npcs: [
       { id: 'pim', x: 15, y: 55, dir: 'left', look: person('#503828', '#58a858', '#485880', '#e05050'),
         trainer: { name: 'Scout Pim', coins: 120, team: [['storm', 5]], intro: 'Our eyes met! That means we battle!', lose: 'My poor Peepzap!', after: 'Weaken wild Runekin before you throw a RUNE.' } },
@@ -334,23 +342,196 @@ const MAPS = {
       { id: 'sable', x: 36, y: 5, dir: 'down', look: person('#303050', '#383848', '#282838'), gives: 'stone',
         trainer: { name: 'Rival Sable', coins: 400, team: [['storm', 11], ['stone', 11], ['counter', 12]], intro: "The ECHO STONE? I found it first. Beat me and it's yours.", lose: 'Hmph. You earned it.', after: 'Brann is waiting in Fernhollow. Try not to embarrass me.' } }] },
 
+  mistmarsh: { name: 'Mistmarsh', art: 'route', tint: '#90b4a4', fx: 'fog', wild: { tile: 'w', rate: .1, levels: [12, 16], night: ['newt', 'newt', 'storm', 'gecko'], lines: ['newt', 'newt', 'newt', 'leaf', 'beetle', 'water', 'gecko'] }, rows: [
+    'TTTTTTTTppTTTTTTTTTTTTTTTTTTTTTTTTTT',
+    'TTTTTTTTppSTTTTTTTTTTTTTTTTTTTTTTTTT',
+    'TT...b..pp....g....g..R........R..TT',
+    'TT......pp..wwwww...........g.....TT',
+    'TTm.b...pp..wwwww~~~~R~~g.........TT',
+    'TT....g.pp..wwwwwi~i~~i~~~....~~~gTT',
+    'TT......pp....g~~~~~~~~~~i...g~~~.TT',
+    'TTl.....pp......~i~~~~~~~~....~~~.TT',
+    'TT.BBBBBpp.......~~~~~~~~.........TT',
+    'TT.BBBBBpp...wwwwwww....g.wwwwwww.TT',
+    'TT.BBBBBpp..wwwwwwwww.....wwwwwww.TT',
+    'TT.BBDBBpp..wwwwwwww......wwwwww..TT',
+    'TT.S.p..pp.........l.........g....TT',
+    'TT...p..pp........................TT',
+    'TT.ppppppppppppppppppppppppppppppppp',
+    'TT..................p.............TT',
+    'TTm............b....p..bl.........TT',
+    'TTb.............wwwwpwwwm.........TT',
+    'TT..............wwwwpwwww.........TT',
+    'TT.R.............wwwpwww~~~R~~.bm.TT',
+    'TT..................p.~~~~~~~~~~..TT',
+    'TT........~~~~~.....p~~~~~~~~~~~~RTT',
+    'TT.wwww..~~~~~~~....p~~~~~~~~~~~~.TT',
+    'TT.wwwww.~~~~~~~.....~~~~~~~~i~~~.TT',
+    'TT.wwwww.~~~~~~~.....~~~~~~~~~~i..TT',
+    'TT.wwwww..~R~~~........~R~~~~~.m.lTT',
+    'TT.wwwww.R..l.......m.............TT',
+    'TT..........................wwwww.TT',
+    'TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT',
+    'TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT'],
+    buildings: [{ x: 3, y: 8, roof: '#6a8a50', label: 'HERBS' }],
+    warps: [{ x: 35, y: 14, to: 'route', tx: 1, ty: 51 }, ...[8, 9].map(x => ({ x, y: 0, to: 'cinderpeak', tx: x, ty: 32 })), { x: 5, y: 11, to: 'reedhut', tx: 5, ty: 6 }],
+    signs: { '3,12': 'REEDWICK - Herbalist Wren heals tired Runekin.', '10,1': 'NORTH: Cinderpeak and Emberforge' },
+    npcs: [
+      { id: 'grumm', x: 21, y: 10, dir: 'down', look: person('#808080', '#587048', '#404838', '#a08040'), gives: 'shard1',
+        trainer: { name: 'Fisher Grumm', coins: 600, team: [['newt', 14], ['water', 15], ['newt', 16]], intro: 'You scared off my catch! Now you pay for it!', lose: 'Bah! Take this shiny rock and leave me be.', after: 'That RUNE SHARD kept snagging my line. Good riddance.' } },
+      { id: 'nell', x: 27, y: 15, dir: 'left', look: { ...person('#c87040', '#709050', '#504030'), long: true },
+        trainer: { name: 'Bogwalker Nell', coins: 450, team: [['leaf', 13], ['beetle', 14]], intro: 'Watch the boards, they creak! And watch my Runekin!', lose: 'Into the mud I go.', after: 'Leaf types love the marsh. So do the newts.' } },
+      { id: 'tad', x: 14, y: 19, dir: 'up', look: person('#402818', '#d8a040', '#486078', '#58a050'),
+        trainer: { name: 'Frogger Tad', coins: 420, team: [['newt', 13], ['gecko', 13]], intro: 'I catch everything that hops!', lose: 'Hop... flop.', after: 'Splashet evolves into Lilyfin. So pretty!' } },
+      { id: 'elder', x: 11, y: 12, dir: 'down', look: person('#e8e8e8', '#806898', '#504860'), lines: ['Three RUNE SHARDS lie scattered: one in this marsh, one on Cinderpeak, one in the Skyreach Ruins.', 'Together they open the sealed cave under Cinderpeak, where a fire legend sleeps.'] }] },
+  cinderpeak: { name: 'Cinderpeak', art: 'route', tint: '#d89068', fx: 'ash', wild: { tile: 'w', rate: .1, levels: [18, 23], night: ['fire', 'storm', 'stone', 'gecko'], lines: ['fire', 'fire', 'stone', 'stone', 'gecko', 'gecko', 'beetle'] }, rows: [
+    '####################################',
+    '####################################',
+    '##.##########.....................##',
+    '##.##########.wwwww...............##',
+    '##.##########.wwwww.BBBBB...BBBBB.##',
+    '##.##########.wwwww.BBBBB...BBBBB.##',
+    '##.##########.......BBBBBy..BBBBB.##',
+    '##.####C#####..o....BBDBB...BBDBB.##',
+    '##....Sp..........pSppppppppppppS.##',
+    '##.....p..................p.......##',
+    '##..o..p..oo.........o....p.b...####',
+    '##.....p.....~~~~~........p...y.####',
+    '##.....p..y..~~~~~........p.....####',
+    '##..b..p.....~~~~~..wwwww.p.....####',
+    '##.~~~.p.....o......wwwww.p.....####',
+    '##.~~~.p............wwwww.pwwwwww.##',
+    '##.~~~.p...o...........o..pwwwwww.##',
+    '##.....p.....o............pwwwwww.##',
+    '##.....p.............b....p.......##',
+    '##.....p..................p.......##',
+    '##.....pppppppppppppppppppp.......##',
+    '##......pp........................##',
+    '##......pp..b..........b..........##',
+    '##......pp.....y.......y.o.o......##',
+    '##......pp..................~~~~~.##',
+    '##owwww.pp..l.wwwwwww..#...~~~~~~~##',
+    '##.wwwwwpp...wwwwwwwww...y.~~~~~~~##',
+    '##.wwwwwpp...wwwwwwwww.....~~~~~~~##',
+    '##.wwwwwpp...wwwwwwwww......~~~~~.##',
+    '##..wwwwpp.....wwwwww...#####o....##',
+    '##......ppS.............#####...#.##',
+    '##...l..pp.###..........#####.o.o.##',
+    '########pp##########################',
+    '########pp##########################'],
+    buildings: [{ x: 20, y: 4, roof: '#c06040', label: 'INN' }, { x: 28, y: 4, roof: '#a03028', label: 'GYM' }],
+    warps: [...[8, 9].map(x => ({ x, y: 33, to: 'mistmarsh', tx: x, ty: 1 })), { x: 22, y: 7, to: 'emberinn', tx: 5, ty: 6 }, { x: 30, y: 7, to: 'forgegym', tx: 5, ty: 8 },
+      { x: 7, y: 7, to: 'hollow', tx: 10, ty: 16, need: ['shard1', 'shard2', 'shard3'], deny: 'A great seal with three slots blocks the cave. Each slot is shaped like a RUNE SHARD...' }],
+    signs: { '19,8': 'EMBERFORGE INN - Rest by the hot springs.', '32,8': 'EMBERFORGE GYM - Leader Cinda, the Forge Flame', '10,30': 'CINDERPEAK - SOUTH: Mistmarsh', '6,8': 'DANGER - Sealed by order of the Emberforge elders.' },
+    npcs: [
+      { id: 'dusk', x: 12, y: 21, dir: 'right', look: person('#302820', '#a07040', '#484040', '#e8c040'), gives: 'shard2',
+        trainer: { name: 'Miner Dusk', coins: 700, team: [['stone', 20], ['gecko', 21], ['stone', 22]], intro: 'I dug up something strange today. Want it? Earn it!', lose: 'Fair is fair. The shard is yours.', after: 'That RUNE SHARD glowed red the moment I found it.' } },
+      { id: 'pell', x: 25, y: 14, dir: 'down', look: person('#604030', '#c05838', '#585048', '#806040'),
+        trainer: { name: 'Hiker Pell', coins: 600, team: [['fire', 20], ['stone', 21]], intro: 'The air up here makes Runekin fierce!', lose: 'I need a hot spring...', after: 'Rest at the INN before you face Cinda.' } },
+      { id: 'smithy', x: 24, y: 9, dir: 'down', look: person('#202020', '#705848', '#403830'), lines: ['Leader Cinda forged her team in lava. WATER and STONE types do well against her.'] },
+      { id: 'warden', x: 9, y: 9, dir: 'left', look: person('#a0a0a0', '#904838', '#403838', '#c04030'), lines: ['The seal on that cave has three slots. Find all three RUNE SHARDS and it will open.', 'Something huge breathes down there. The ground is warm for miles.'] }] },
+  skyreach: { name: 'Skyreach Ruins', art: 'route', tint: '#b4c4f0', fx: 'wind', wild: { tile: 'w', rate: .1, levels: [22, 27], night: ['owl', 'owl', 'storm', 'storm', 'gecko'], lines: ['owl', 'owl', 'owl', 'storm', 'storm', 'gecko', 'beetle'] }, rows: [
+    '####################################',
+    '####################################',
+    '##...............................l##',
+    '##.###...................g........##',
+    '##.###wwwwwg.....g...###..........##',
+    '##.###wwwwww.....g.......wwwwwww..##',
+    '##...wwwwwww.g..........wwwwwwwww.##',
+    '##..ywwwwwww.....g......wwwwwwwww.##',
+    '##....wwwww.............wwwwwwwww.##',
+    '##................p.......wwwwwg..##',
+    '##...l............p...............##',
+    '##.............y..p..y............##',
+    '##.........l.y....p....y..........##',
+    '##.........l......p...........g...##',
+    '##S...............p.y...g.....www.##',
+    'ppppppppppppppppppp...l.......www.##',
+    '##...........y.........y......www.##',
+    '##...........l.y.....y............##',
+    '##............gl..c.........y.....##',
+    '##..y............................b##',
+    '##......y.....................y...##',
+    '##......................wwwwwww...##',
+    '##..by.wwwwwww...y...l.wwwwwwwww..##',
+    '##....wwwwwwwww........wwwwwwwww..##',
+    '##....wwwwwwwww........wwwwwwwww..##',
+    '##....wwwwwwww.###......wwwwwww#####',
+    '##.....wwwwww.....b..l.........#####',
+    '##.............................#####',
+    '####################################',
+    '####################################'],
+    warps: [{ x: 0, y: 15, to: 'route', tx: 42, ty: 21 }],
+    signs: { '2,14': 'SKYREACH RUINS - The old rune stones still hum in a storm.' },
+    npcs: [
+      { id: 'juno', x: 12, y: 10, dir: 'down', look: { ...person('#f0c060', '#60a0e0', '#e8e8f0'), long: true },
+        trainer: { name: 'Kite Flyer Juno', coins: 650, team: [['owl', 22], ['storm', 23]], intro: 'The wind picked you! Let us battle!', lose: 'Blown away!', after: 'Puffowl ride the updrafts all day.' } },
+      { id: 'abe', x: 25, y: 18, dir: 'left', look: person('#c8c0b0', '#806040', '#504838', '#605040'),
+        trainer: { name: 'Ruin Scholar Abe', coins: 700, team: [['gecko', 23], ['stone', 24], ['owl', 24]], intro: 'These stones are older than Darksasia itself. Let me show you why!', lose: 'Fascinating...', after: 'The rune stones answer to the shards. Legends say so, anyway.' } },
+      { id: 'sable2', x: 18, y: 8, dir: 'down', look: person('#303050', '#383848', '#282838'), gives: 'shard3',
+        trainer: { name: 'Rival Sable', coins: 1200, team: [['owl', 25], ['stone', 26], ['counter', 28]], intro: 'So you climbed up here too. The last RUNE SHARD is mine!', lose: 'Again?! Fine. Take it. Wake that legend if you dare.', after: 'Next time I will win. Count on it.' } }] },
+  hollow: { name: "Ignarok's Hollow", art: 'cave', tint: '#ffb8a0', dark: true, rows: [
+    '#####################',
+    '#####################',
+    '#########___#########',
+    '######________c######',
+    '####c___________#####',
+    '####_____________####',
+    '###_______________###',
+    '###_______________###',
+    '###_______________###',
+    '###_______________###',
+    '###_______________###',
+    '####_____________####',
+    '#####___________#####',
+    '#######_____o_#######',
+    '##########_##########',
+    '##########_##########',
+    '##########_##########',
+    '##########e##########'],
+    warps: [{ x: 10, y: 17, to: 'cinderpeak', tx: 7, ty: 8 }],
+    boss: { x: 10, y: 4, line: 'ignarok', level: 40, flag: 'ignarok' }, npcs: [] },
+  reedhut: { name: "Wren's Hut", art: 'hut', rows: [
+    'WWWWWWWWWWW', 'WWWWWWWWWWW', 'shhffxffhdd', 'fffffffffff', 'tfffuuuffff', 'tfffuuufffh', 'hffffffffff', 'fffffrfffff'],
+    warps: [{ x: 5, y: 7, to: 'mistmarsh', tx: 5, ty: 12 }],
+    npcs: [{ id: 'wren', x: 5, y: 3, dir: 'down', look: { ...person('#80a050', '#a87850', '#605040'), long: true }, role: 'healer', lines: ['Marsh tea and moss poultice... There. Your Runekin are fully rested.'] }] },
+
+  emberinn: { name: 'Emberforge Inn', art: 'rest', rows: [
+    'WWWWWWWWWWW', 'WWWWWWWWWWW', 'xfhfqfqfhdd', 'fffffffffff', 'tffuuuuufff', 'tffuuuuuffh', 'hffffffffft', 'fffffrfffff'],
+    warps: [{ x: 5, y: 7, to: 'cinderpeak', tx: 22, ty: 8 }],
+    npcs: [{ id: 'rosa', x: 5, y: 3, dir: 'down', look: { ...person('#c04838', '#f0e0c8', '#a05040'), long: true }, role: 'healer', lines: ['A soak in the spring water... Your Runekin are fully rested!'] }] },
+
+  forgegym: { name: 'Emberforge Gym', art: 'gym', rows: [
+    'WWWWWWWWWWW', 'WWWWWWWWWWW', 'offfffffffo', 'fffffffffff', 'ofofffffofo', 'ooofffffooo', 'fffffffffff', 'ooofffffooo', 'fffffffffff', 'fffffrfffff'],
+    warps: [{ x: 5, y: 9, to: 'cinderpeak', tx: 30, ty: 8 }],
+    npcs: [
+      { id: 'hal', x: 7, y: 6, dir: 'left', look: person('#302018', '#c06030', '#403028'),
+        trainer: { name: 'Smith Hal', coins: 800, team: [['fire', 24], ['stone', 24]], intro: 'Feel the heat of the forge!', lose: 'Cooled off...', after: 'Cinda never lets her fire go out.' } },
+      { id: 'cinda', x: 5, y: 2, dir: 'down', look: { ...person('#e85030', '#802820', '#302020'), long: true }, gives: 'emberbadge',
+        trainer: { name: 'Leader Cinda', coins: 2000, team: [['gecko', 25], ['fire', 26], ['stone', 26], ['fire', 28]], intro: 'I am Cinda, the Forge Flame! Let us see what you are made of!', lose: 'You burned brighter. Well earned.', after: 'With the EMBER BADGE, the winds of the Skyreach Ruins will let you pass. Head east from Route 1.' } }] },
+
   lab: { name: 'Lab', rows: [
     'WWWWWWWWWWW', 'WWWWWWWWWWW', 'sssffffftts', 'fffffffffff', 'fffffffffff', 'ttfffffffss', 'fffffffffff', 'fffffrfffff'],
     warps: [{ x: 5, y: 7, to: 'town', tx: 11, ty: 13 }],
     npcs: [{ id: 'prof', x: 5, y: 3, dir: 'down', look: { ...person('#302420', '#303848', '#282c38'), glasses: true, beard: true }, role: 'prof' }] },
 
   rest: { name: 'Rest House', rows: [
-    'WWWWWWWWWWW', 'WWWWWWWWWWW', 'ssfffffffss', 'fffttfttfff', 'fffffffffff', 'ttffffffftt', 'fffffffffff', 'fffffrfffff'],
+    'WWWWWWWWWWW', 'WWWWWWWWWWW', 'xfhfqfqfhdd', 'ffffffffffh', 'tffuuuuufff', 'tffuuuuuffh', 'hffffffffft', 'fffffrfffff'],
     warps: [{ x: 5, y: 7, to: 'town', tx: 32, ty: 13 }],
     npcs: [{ id: 'keeper', x: 5, y: 3, dir: 'down', look: { ...person('#e088a0', '#f8f0f0', '#d86878'), long: true }, role: 'keeper' }] },
 
+  shop: { name: 'Fernhollow Shop', rows: [
+    'WWWWWWWWWWW', 'WWWWWWWWWWW', 'sssssfsssss', 'ttttfffttth', 'fffffffffff', 'fsfsfffsfsf', 'fffffffffff', 'hffffrffffh'],
+    warps: [{ x: 5, y: 7, to: 'town', tx: 6, ty: 21 }],
+    npcs: [{ id: 'clerk', x: 5, y: 3, dir: 'down', look: person('#4c3428', '#e0a030', '#504050'), role: 'clerk' }] },
+
   home: { name: 'Home', rows: [
-    'WWWWWWWWWWW', 'WWWWWWWWWWW', 'ssffffffftt', 'fffffffffff', 'fffttffffff', 'fffttffffff', 'fffffffffff', 'fffffrfffff'],
+    'WWWWWWWWWWW', 'WWWWWWWWWWW', 'svvfxfhffdd', 'fffffffffff', 'fffttffffff', 'fffttfuuuff', 'hfffffuuuff', 'fffffrffffh'],
     warps: [{ x: 5, y: 7, to: 'town', tx: 11, ty: 26 }],
     npcs: [{ id: 'mom', x: 7, y: 4, dir: 'left', look: { ...person('#704030', '#e0a0a8', '#8078a0'), long: true }, lines: ['You saw it too, the thing in the sky?', 'The Professor is in his LAB, up the road. Be careful out there.'] }] },
 
   hut: { name: "Marlow's Hut", rows: [
-    'WWWWWWWWWWW', 'WWWWWWWWWWW', 'sssssffffss', 'fffffffffff', 'ttfffffffff', 'fffffffffff', 'fffffffffff', 'fffffrfffff'],
+    'WWWWWWWWWWW', 'WWWWWWWWWWW', 'sssssfxffhd', 'fffffffffff', 'ttffffffuuf', 'fffffffuuff', 'hffffffffff', 'fffffrfffff'],
     warps: [{ x: 5, y: 7, to: 'town', tx: 32, ty: 35 }],
     npcs: [{ id: 'marlow', x: 4, y: 4, dir: 'down', look: { ...person('#c8c8c8', '#705848', '#484848'), beard: true }, lines: ['IGNAROK. My grandfather drew it, wings like a burning sail.', 'The road south leads to the desert. It has been shut since that night.'] }] },
 
@@ -363,6 +544,7 @@ const MAPS = {
       { id: 'brann', x: 5, y: 2, dir: 'down', look: person('#d8d0c0', '#906040', '#403830'), gives: 'badge',
         trainer: { name: 'Leader Brann', coins: 1000, team: [['stone', 13], ['water', 14], ['stone', 15]], intro: 'I am the Living Mountain! Climb me if you can!', lose: 'The mountain... bows to you.', after: 'Keep training. Final forms awaken at level 18!' } }] },
 };
+const look = theme => MAPS[theme]?.art ?? theme; // new zones borrow the look of an older map
 
 </script>
 <script>
@@ -796,7 +978,7 @@ function caveFloor(t) {
   for (let i = t.h % 4; i < 4; i++) { const r = hash(t.h & 1023, i), x = r % 13 + 1, y = (r >> 8) % 13 + 1; px('#98848c', x, y + 1, x + 1, y + 1); px('#d4c6bc', x, y); }
   if (t.h % 17 === 5) { px('#8c7884', 5, 9, 6, 9, 7, 9, 8, 9, 9, 8); px('#cfc0ba', 6, 7, 7, 7, 5, 8, 6, 8, 7, 8, 8, 8); }
 }
-const cosy = theme => theme === 'rest' || theme === 'home' || theme === 'hut'; // warm interiors; the lab is cool, the gym is stone
+const cosy = theme => theme === 'rest' || theme === 'home' || theme === 'hut' || theme === 'shop'; // warm interiors; the lab is cool, the gym is stone
 function floor(t) {
   const [base, light, dark] = t.theme === 'gym' ? ['#b4a48c', '#c4b49c', '#98886f'] : cosy(t.theme) ? ['#e0ac78', '#ecbc88', '#c48c5c'] : ['#dce4e8', '#ecf2f4', '#c0ccd6'];
   if (cosy(t.theme)) each((x, y) => y % 4 === 3 ? dark : x === (t.h + (y >> 2) * 7 & 15) ? dark : (hash(y >> 2, t.h & 63) & 3) === 0 ? light : y % 4 === 0 ? light : base); // boards
@@ -876,6 +1058,13 @@ const TERRAIN = {
     const [c, stripe, trim, shadow] = cosy(t.theme) ? ['#f8dcc0', '#f4d0b0', '#b87050', '#8c4c3c'] : ['#cce4e8', '#bcd8e0', '#6888a0', '#48607c'];
     each((x, y) => (x & 7) < 3 ? stripe : c);
     if (base) { box(trim, 0, 10, 16, 6); line('#ffffff', 0, 9, 15, 9); line(shadow, 0, 15, 15, 15); line(stripe, 0, 12, 15, 12); } else { box(trim, 0, 0, 16, 2); line(shadow, 0, 2, 15, 2); }
+    if (base && cosy(t.theme) && t.x % 4 === 2) { // a window with a view of the sky
+      box('#6c4834', 3, 0, 10, 9); box('#a8d8f0', 4, 1, 8, 7); box('#d8f0fc', 4, 1, 8, 2); line('#6c4834', 7, 1, 7, 7); line('#6c4834', 4, 4, 11, 4); line('#fff8e8', 3, 8, 12, 8);
+    }
+  },
+  u: t => { // rug, with a border where it ends
+    const end = (dx, dy) => !t.same(dx, dy);
+    each((x, y) => (y < 2 && end(0, -1)) || (y > 13 && end(0, 1)) || (x < 2 && end(-1, 0)) || (x > 13 && end(1, 0)) ? '#6c2c3c' : (x + y & 7) < 2 || (x - y & 7) < 1 ? '#d86070' : '#b04858');
   },
   r: () => { add('#b84450', pg(0, 2, 16, 2, 16, 15, 0, 15)); flat('#f0b078', pg(3, 5, 13, 5, 13, 12, 3, 12)); flat('#d86868', pg(4, 6, 12, 6, 12, 11, 4, 11)); },
 };
@@ -901,7 +1090,7 @@ function drawGround(ctx, ch, px0, py0, tick, theme) {
   const [kx, ky] = (wet || ch === 'w') && mask8 === 255 ? [0, 0] : [x & 7, y & 7], kh = wet || ch === 'w' ? h % 5 : h % 97;
   ctx.drawImage(cached(`ground${wet ? '~' : ch}${theme}${kx},${ky},${kh},${mask8},${cast},${f}`, () => paint(16, 16, () => {
     const same = (a, b) => mask8 >> [[0, 1, 2], [3, 8, 4], [5, 6, 7]][b + 1][a + 1] & 1;
-    const t = { x: kx, y: ky, h: hash(kh, 5), f, theme, same, edge: (u, v, sidesOnly) => { // distance to the nearest different neighbour, with rounded corners
+    const t = { x: kx, y: ky, h: hash(kh, 5), f, theme: look(theme), same, edge: (u, v, sidesOnly) => { // distance to the nearest different neighbour, with rounded corners
       const west = same(-1, 0) ? 99 : u + 1, east = same(1, 0) ? 99 : 16 - u, north = same(0, -1) || sidesOnly ? 99 : v + 1, south = same(0, 1) || sidesOnly ? 99 : 16 - v;
       const a = Math.min(west, east), b = Math.min(north, south), R = 12;
       let d = a < R && b < R ? R - Math.hypot(R - a, R - b) : Math.min(a, b);
@@ -1018,16 +1207,39 @@ const OBJECTS = {
     if (t.h % 4 === 2) { add('#58a860', el(8, 5, 4.4, 3.6)); add('#c86850', pg(5, 8, 12, 8, 11, 13, 6, 13)); } // pot plant
   },
 };
+Object.assign(OBJECTS, {
+  d: t => { // bed
+    const [c, dark] = [['#d86868', '#a84848'], ['#5888c8', '#3c64a0'], ['#68a860', '#48844a']][t.h % 3];
+    box('#5c3c2c', 1, 3, 14, 20); box('#9c6c48', 2, 4, 12, 5); line('#c89068', 2, 4, 13, 4);
+    box('#f4f0e8', 2, 9, 12, 13); box('#ffffff', 4, 10, 8, 3); line('#d8d0c0', 4, 13, 11, 13);
+    box(c, 2, 14, 12, 8); line('#ffffff', 2, 14, 13, 14); line(dark, 2, 21, 13, 21); line(dark, 7, 15, 7, 20);
+  },
+  h: () => { // house plant
+    box('#7c4430', 5, 16, 6, 7); box('#b86848', 4, 15, 8, 2); line('#d88868', 5, 15, 10, 15);
+    add('#3c8048', el(8, 10, 6, 5)); add('#58a858', el(6, 8, 3.4, 3)); add('#58a858', el(10.5, 9, 3, 2.6)); mark('#8cd078', el(6, 7, 1.4, 1));
+  },
+  x: () => { // fireplace
+    box('#8c5040', 0, 2, 16, 21); [6, 10, 14, 18].forEach((y, i) => line('#6c3c30', 0, y, 15, y)); box('#5c3c30', 0, 1, 16, 3); line('#9c6c50', 0, 1, 15, 1);
+    box('#281820', 3, 9, 10, 13); add('#f08030', pg(4, 22, 6, 14, 8, 17, 10, 12, 12, 22)); add('#f8d058', pg(6, 22, 8, 16, 10, 22)); box('#4c3830', 3, 21, 10, 2);
+  },
+  v: t => { // kitchen counter with a pot
+    box('#483848', 0, 6, 16, 18); box('#e8e0d0', 0, 7, 16, 9); line('#ffffff', 0, 7, 15, 7); box('#c8a070', 0, 17, 16, 6); line('#e8e0d0', 0, 17, 15, 17); px('#6c4834', 4, 20, 11, 20);
+    if (t.h % 2) { box('#404048', 3, 10, 10, 5); box('#7088a0', 4, 6, 8, 6); line('#a8c0d8', 4, 6, 11, 6); } else { add('#e8e8f0', el(8, 11, 4, 2)); add('#d86858', el(7, 10, 1.4, 1)); add('#68a860', el(9.5, 10.5, 1.4, 1)); }
+  },
+  q: () => { // healing pool
+    add('#8c8494', el(8, 15, 8, 6.5)); add('#b0a8b8', el(8, 14, 7.4, 5.6)); add('#3a90b0', el(8, 15, 6, 4.2)); add('#5cc8e0', el(8, 14.5, 4.6, 3)); mark('#d8f8ff', el(6, 13.6, 1.6, .8));
+  },
+});
 const SWAY = { T: 13, b: 15, g: 19, R: 18 }; // rows of the 24 that lean with the wind
 const halo = r => cached('halo' + r, () => paint(r * 2 + 1, r * 2 + 1, () => flat('#b0fff0', el(r, r, r))));
 function drawObject(ctx, ch, x, y, theme, tick = 0) {
   if (ch !== 'T' && !OBJECTS[ch]) return;
-  const tx = x / 16, ty = y / 16, h = hash(tx, ty), v = h % 12, t = { theme, h: h % 41, w: tileAtMap(theme, tx - 1, ty) === ch, e: tileAtMap(theme, tx + 1, ty) === ch };
+  const tx = x / 16, ty = y / 16, h = hash(tx, ty), v = h % 12, t = { theme: look(theme), h: h % 41, w: tileAtMap(theme, tx - 1, ty) === ch, e: tileAtMap(theme, tx + 1, ty) === ch };
   const c = ch === 'T' ? cached('tree' + v, () => paint(24, 24, () => tree(v), v > 7)) : cached(`object${ch}${theme}${t.h}${t.w}${t.e}`, () => paint(16, 24, () => OBJECTS[ch](t)));
   if (ch === 'T') x += (h >> 4) % 3 - 5;
-  if (ch === 'c' || ch === 'm' && theme === 'cave') { // breathing glow
+  if (ch === 'c' || ch === 'q' || ch === 'm' && look(theme) === 'cave') { // breathing glow
     ctx.globalAlpha = .13 + .07 * Math.sin(tick / 40 + h % 7);
-    (ch === 'c' ? [13, 9] : [9, 6]).forEach(r => ctx.drawImage(halo(r), x + 8 - r, y + (ch === 'c' ? 5 : 9) - r));
+    (ch === 'm' ? [9, 6] : [13, 9]).forEach(r => ctx.drawImage(halo(r), x + 8 - r, y + (ch === 'm' ? 9 : ch === 'q' ? 7 : 5) - r));
     ctx.globalAlpha = 1;
   }
   const lean = SWAY[ch] ? wind(tx, ty, tick) : 0, bob = ch === 'i' && Math.sin(tick / 45 + h % 9) > .4 ? 1 : 0;
@@ -1102,11 +1314,19 @@ const wrap = (v, size) => (v % size + size) % size;
 const cloudShadow = i => cached('cloudShadow' + i, () => paint(150, 80, () => flat('#182050', ...[[el(50, 44, 42, 20), el(88, 34, 38, 24), el(108, 50, 36, 18)], [el(60, 36, 50, 18), el(84, 52, 44, 16)], [el(72, 40, 34, 26), el(40, 48, 32, 16), el(112, 44, 30, 14)]][i])));
 const dot = (r, color) => cached(`dot${r}${color}`, () => paint(r * 2 + 1, r * 2 + 1, () => flat(color, el(r, r, r - .2))));
 function drawAmbient(ctx, theme, tick, camX, camY) {
+  const fx = MAPS[theme]?.fx;
   const at = (c, x, y, alpha = 1) => { ctx.globalAlpha = alpha; ctx.drawImage(c, Math.round(x), Math.round(y)); ctx.globalAlpha = 1; };
   const speck = (color, x, y, w = 1, h = 1, alpha = 1) => { ctx.globalAlpha = alpha; ctx.fillStyle = color; ctx.fillRect(Math.round(x), Math.round(y), w, h); ctx.globalAlpha = 1; };
   // fn(x, y, seed) for one resident per world cell near the screen, in screen space
   const residents = (size, fn) => { for (let j = Math.floor(camY / size) - 1; j * size < camY + 160 + size; j++) for (let i = Math.floor(camX / size) - 1; i * size < camX + 240 + size; i++) { const h = hash(i + 500, j + 900); fn(i * size + h % size - camX, j * size + (h >> 9) % size - camY, h); } };
-  if (theme === 'cave') {
+  if (fx === 'fog') { for (let i = 0; i < 8; i++) speck('#eef4f0', 0, wrap(i * 27 + tick * .05, 200) - 30, 240, 14 + i % 3 * 8, .12); return; }
+  if (fx === 'ash') {
+    for (let i = 0; i < 18; i++) speck('#c8c0c0', wrap(i * 53 + Math.sin(tick / 50 + i) * 8 - camX, 240), wrap(i * 41 + tick * (.2 + i % 3 * .06) - camY, 160), 1, 1, .5);
+    for (let i = 0; i < 6; i++) speck('#ffa040', wrap(i * 89 + Math.sin(tick / 30 + i) * 5 - camX, 240), wrap(i * 67 - tick * (.3 + i % 2 * .15) - camY, 160), 1, 1, .8);
+    return;
+  }
+  if (fx === 'wind') { for (let i = 0; i < 9; i++) speck('#ffffff', wrap(i * 71 + tick * (2.2 + i % 3 * .6) - camX, 300) - 30, wrap(i * 43 - camY * .3, 160), 8 + i % 4 * 4, 1, .35); return; }
+  if (look(theme) === 'cave') {
     for (let i = 0; i < 16; i++) speck('#e8d8e8', wrap(i * 61 + Math.sin(tick / 90 + i) * 14 - camX, 240), wrap(i * 37 - tick * (.05 + i % 4 * .02) - camY, 160), 1, 1, .2 + .2 * Math.sin(tick / 50 + i * 2));
     residents(96, (x, y, h) => { // a drop falls, then a ring spreads
       if (!'_~'.includes(tileAtMap(theme, Math.floor((x + camX) / 16), Math.floor((y + camY) / 16)) ?? '#')) return;
@@ -1152,8 +1372,8 @@ function drawRune(ctx, x, y, open = false) {
 }
 
 function drawBattleBack(ctx, theme) {
-  const kind = theme === 'cave' || theme === 'gym' ? theme : 'field';
-  ctx.drawImage(cached('battle' + kind, () => paint(240, 112, () => {
+  const kind = look(theme) === 'cave' || look(theme) === 'gym' ? look(theme) : 'field';
+  ctx.drawImage(cached('battle' + kind + (MAPS[theme]?.tint ?? ''), () => paint(240, 112, () => {
     const bands = (colors, y, h) => colors.forEach((c, i) => box(c, 0, y + i * h, 240, h));
     const platform = (edge, top, light) => [[184, 74, 46, 9], [60, 110, 60, 13]].forEach(([x, y, rx, ry]) => { flat(edge, el(x, y + 2, rx, ry)); flat(top, el(x, y, rx, ry)); flat(light, el(x, y - 1, rx - 6, ry - 3)); });
     if (kind === 'field') {
@@ -2653,13 +2873,13 @@ Object.assign(TRACKS, {
 SFX.fanfare = [[262, 'triangle', .9], [523, 'sawtooth', .45], [659, 'sawtooth', .38], [784, 'sawtooth', .38], [1047, 'pulse', .25], [131, 'triangle', .9]]
   .map(([f, wave, vol]) => [wave === 'pulse' ? 'square' : wave, [f, f * 1.003], 1.8, vol, 0]);
 for (const t of Object.values(TRACKS)) t.bars ||= t.mel.split('|').map(b => b.trim().split(/\s+/));
-const ZONE_TRACK = { town: 'town', route: 'route', cave: 'cave', gym: 'gym' }; // other maps are indoors
+const ZONE_TRACK = { town: 'town', route: 'route', cave: 'cave', gym: 'gym', mistmarsh: 'cave', cinderpeak: 'route', skyreach: 'route', hollow: 'ignarok', forgegym: 'gym' }; // other maps are indoors
 
 let musicScene = 'title'; // set by game.js for the scenes that are not the world or a battle
 let band = null, echoSend = null, pulses = {}, playing = '', step8 = 0, nextAt = 0;
 
 function currentTrack() {
-  if (view === drawBattle && B) return !B.trainer ? 'wild' : B.trainer.id === 'brann' ? 'leader' : 'trainer';
+  if (view === drawBattle && B) return !B.trainer ? (B.foe.mon.line === 'ignarok' ? 'ignarok' : 'wild') : ['brann', 'cinda', 'sable2'].includes(B.trainer.id) ? 'leader' : 'trainer';
   if (view === drawWorld && S) return ZONE_TRACK[S.map] || 'indoor';
   return musicScene;
 }
@@ -2765,12 +2985,12 @@ function readSave(text) {
   need(int(s.coins, 0, MAX_COINS) && isObj(s.items), badBag);
   const items = {};
   for (const k in ITEMS) {
-    need(own(s.items, k) && int(s.items[k], 0, MAX_ITEM), badBag);
-    items[k] = s.items[k];
+    need(!own(s.items, k) || int(s.items[k], 0, MAX_ITEM), badBag); // items newer than the save start at 0
+    items[k] = s.items[k] ?? 0;
   }
 
   const trainers = Object.values(MAPS).flatMap(m => m.npcs).filter(n => n.trainer), flags = {};
-  const known = ['starter', ...trainers.flatMap(n => n.gives ? [n.id, n.gives] : [n.id])];
+  const known = ['starter', ...trainers.flatMap(n => n.gives ? [n.id, n.gives] : [n.id]), ...Object.values(MAPS).flatMap(m => m.boss ? [m.boss.flag] : [])];
   need(isObj(s.flags), badFlags);
   for (const k of Object.keys(s.flags)) {
     need(known.includes(k) && s.flags[k] === true, badFlags);
@@ -2800,7 +3020,7 @@ function readSave(text) {
   return { version: 1, name: s.name, ...spot, dir: s.dir, starter: s.starter, flags, coins: s.coins, items, party, box };
 }
 
-const newGame = () => ({ version: 1, name: '', map: 'town', ...MAPS.town.start, dir: 'down', starter: null, flags: {}, coins: 200, items: { rune: 0, salve: 0 }, party: [], box: [] });
+const newGame = () => ({ version: 1, name: '', map: 'town', ...MAPS.town.start, dir: 'down', starter: null, flags: {}, coins: 200, items: Object.fromEntries(Object.keys(ITEMS).map(k => [k, 0])), party: [], box: [] });
 
 // Loop and input --------------------------------------------------------------------------------
 const KEYS = {
@@ -3074,28 +3294,40 @@ const itemInfo = i => {
 // The bag: resolves to an item the player has, or undefined.
 async function pickItem(at = 0) {
   for (;;) {
-    at = await choose([...ITEM_IDS.map(id => [ITEMS[id].name, 'x' + S.items[id]]), 'Back'], { x: 140, y: 68, w: 100, at, info: itemInfo });
+    at = await choose([...ITEM_IDS.map(id => [ITEMS[id].name, 'x' + S.items[id]]), 'Back'], { x: 128, y: 4, w: 112, at, info: itemInfo });
     const id = ITEM_IDS[at];
     if (!id || S.items[id]) return id;
     await say(`You have no ${ITEMS[id].name.toLowerCase()}s left.`);
   }
 }
-async function useSalve() {
-  const mon = S.party[await pickMon(S.party)];
+// A salve or a revive herb on one Runekin of the team. Returns true if it was used.
+async function useHeal(id) {
+  const mon = S.party[await pickMon(S.party)], item = ITEMS[id];
   if (!mon) return false;
-  const gain = Math.min(SALVE_HP, stat(mon, 'hp') - mon.hp);
-  if (!alive(mon)) { await say(`${monName(mon)} has fainted. Only a rest can help.`); return false; }
+  const max = stat(mon, 'hp');
+  if (item.revive && alive(mon)) { await say(`${monName(mon)} has not fainted.`); return false; }
+  if (item.heal && !alive(mon)) { await say(`${monName(mon)} has fainted. A REVIVE HERB or a rest can help.`); return false; }
+  const gain = item.revive ? Math.max(1, Math.floor(max * item.revive)) : Math.min(item.heal, max - mon.hp);
   if (!gain) { await say(`${monName(mon)} is already at full HP.`); return false; }
-  S.items.salve--;
+  S.items[id]--;
   mon.hp += gain;
   sfx('heal');
-  await say(`${monName(mon)} recovered ${gain} HP.`, !!B);
+  await say(item.revive ? `${monName(mon)} woke up!` : `${monName(mon)} recovered ${gain} HP.`, !!B);
   return true;
 }
 async function bagScreen() {
   for (let id; (id = await pickItem(ITEM_IDS.indexOf(id)));) {
-    if (id === 'rune') await say('Throw it at a wild Runekin during a battle.');
-    else if (S.party.length) await useSalve();
+    if (ITEMS[id].bind) await say('Throw it at a wild Runekin during a battle.');
+    else if (id === 'hush') { S.items.hush--; hush = 150; sfx('confirm'); await say('The bell rings softly. Wild Runekin will keep away for a while.'); }
+    else if (id === 'feather') {
+      if (!outdoors()) { await say('You need open sky to use it.'); continue; }
+      S.items.feather--;
+      await say('The WAYFEATHER lifts you into the sky!');
+      await fadeTo(1);
+      enterMap('town', 32, 13, 'down');
+      await fadeTo(0);
+      return;
+    } else if (S.party.length) await useHeal(id);
     else await say('You have no Runekin yet.');
   }
 }
@@ -3162,7 +3394,9 @@ async function loadFile() {
 const here = () => MAPS[S.map];
 const tileAt = (x, y) => here().rows[y]?.[x] ?? '#';
 const npcAt = (x, y) => npcs.find(n => n.x === x && n.y === y);
-const isOpen = (x, y) => WALKABLE.includes(tileAt(x, y)) && !npcAt(x, y);
+// the boss takes up three tiles until it is caught
+const bossAt = (x, y) => { const b = here().boss; return !!b && !S.flags[b.flag] && y === b.y && Math.abs(x - b.x) <= 1; };
+const isOpen = (x, y) => WALKABLE.includes(tileAt(x, y)) && !npcAt(x, y) && !bossAt(x, y);
 const place = (who, x, y, dir) => Object.assign(who, { x, y, dir, px: x * 16, py: y * 16, frame: 0, foot: 0 });
 
 function enterMap(map, x, y, dir) {
@@ -3218,6 +3452,7 @@ function drawSky(night, dusk, height) { // night blue over everything outdoors, 
 const duskness = () => { const h = hour(); return h >= 16.5 && h < 20.5 ? Math.sin((h - 16.5) / 4 * Math.PI) : 0; };
 
 // The lead Runekin walks one tile behind the player. Its small sprite is its battle picture shrunk down, so it is clearly the same Runekin.
+let hush = 0; // steps left on a HUSH BELL
 let F = null; // { x, y, px, py, dir, steps }
 const tiny = {};
 function followerPic(mon, dir) {
@@ -3284,9 +3519,12 @@ function drawWorld() {
         drawText(ctx, '!', px + 7, py - 21, '#d02818', null);
       }
     }
+    const boss = m.boss && !S.flags[m.boss.flag] && m.boss.y === y && monSprite(m.boss.line, 0);
+    if (boss) ctx.drawImage(boss, m.boss.x * 16 - 16, y * 16 - 34 + Math.round(Math.sin(tick / 40) * 1.5), 48, 48);
     if (m.rows[y]) for (let x = Math.max(0, x0 - 1); x <= Math.min(m.rows[0].length - 1, x1 + 1); x++) drawObject(ctx, m.rows[y][x], x * 16, y * 16, S.map, tick); // trees lean over their neighbours
   }
   ctx.restore();
+  tint(ctx, m.tint, 240, 160);
   if (typeof drawAmbient === 'function') drawAmbient(ctx, S.map, tick, cx, cy);
   if (outdoors(m)) drawSky(nightness(), duskness(), 160);
   if (m.dark && !effects?.level) { // the effects light the cave themselves
@@ -3379,7 +3617,7 @@ async function world() {
     idle = false;
     P.dir = dir;
     const x = P.x + DIRS[dir][0], y = P.y + DIRS[dir][1], warp = warpAt(x, y);
-    if (warp?.need && !S.flags[warp.need]) {
+    if (warp?.need && ![].concat(warp.need).every(f => S.flags[f])) {
       P.frame = 0;
       await say(warp.deny);
       held.clear(); // a key still down must not ask again
@@ -3409,8 +3647,9 @@ async function arrive(warp) {
   }
   for (const n of npcs) if (n.trainer && !S.flags[n.id] && sees(n)) { await trainerSpots(n); return true; }
   const wild = here().wild;
+  if (hush > 0 && !--hush) await say('The HUSH BELL has gone quiet.');
   if (grace > 0) grace--;
-  else if (wild && tileAt(P.x, P.y) === wild.tile && Math.random() < wild.rate) {
+  else if (wild && !hush && tileAt(P.x, P.y) === wild.tile && Math.random() < wild.rate) {
     const [lo, hi] = wild.levels;
     P.frame = 0;
     await fight([makeMon(pick(wild.night && nightness() > .5 ? wild.night : wild.lines), lo + Math.floor(Math.random() * (hi - lo + 1)))]);
@@ -3456,21 +3695,40 @@ async function challenge(n) {
   if (n.gives === 'stone') await say('You received the ECHO STONE!');
   if (n.gives === 'badge') {
     await say('You earned the FERNHOLLOW BADGE!');
-    await say('Congratulations! You have finished this first slice of Wildrune. The world stays open, so keep exploring, catching and training.');
+    await say('Word travels fast: the marsh warden on the west side of Route 1 will now let you into MISTMARSH.');
   }
+  if (n.gives === 'emberbadge') await say('You earned the EMBER BADGE!');
+  if (n.gives?.startsWith('shard')) await say(`You received a RUNE SHARD! (${['shard1', 'shard2', 'shard3'].filter(f => S.flags[f]).length} of 3)`);
   await speak(n.id, `${t.name}: ${t.after}`);
   return true;
+}
+
+async function bossFight(b) {
+  cry(b.line, 0);
+  await say('The ground shakes. IGNAROK rises from the magma!');
+  const result = await fight([makeMon(b.line, b.level)]);
+  if (result === 'caught') S.flags[b.flag] = true;
+  else if (result) await say('IGNAROK sinks back into the magma. It will rise again...');
 }
 
 async function interact() {
   const x = P.x + DIRS[P.dir][0], y = P.y + DIRS[P.dir][1], n = npcAt(x, y), sign = here().signs?.[x + ',' + y];
   P.frame = 0;
   if (sign) return say(sign);
+  if (bossAt(x, y)) return bossFight(here().boss);
   if (!n) return;
   const was = n.dir;
   n.dir = TURN[P.dir];
   if (n.role === 'prof') await professor();
   else if (n.role === 'keeper') await keeper();
+  else if (n.role === 'healer') {
+    if (S.party.length) { S.party.forEach(healMon); sfx('heal'); }
+    for (const line of n.lines) await speak(n.id, line);
+  } else if (n.role === 'clerk') {
+    await speak('clerk', 'Welcome to the SHOP! Take a look around.');
+    await shop();
+    await speak('clerk', 'Come again!');
+  }
   else if (!n.trainer) for (const l of n.lines) await speak(n.id, l);
   else if (S.flags[n.id]) await speak(n.id, `${n.trainer.name}: ${n.trainer.after}`);
   else await challenge(n);
@@ -3510,21 +3768,20 @@ async function professor() {
 async function keeper() {
   await speak('keeper', 'Welcome to the REST HOUSE!');
   for (;;) {
-    const i = await ask('How can I help you?', ['Heal', 'Shop', 'Storage', 'Leave'], 'keeper');
+    const i = await ask('How can I help you?', ['Heal', 'Storage', 'Leave'], 'keeper');
     if (i === 0) {
       if (!S.party.length) { await speak('keeper', 'You have no Runekin yet. See the Professor in the LAB.'); continue; }
       S.party.forEach(healMon);
       sfx('heal');
       await speak('keeper', 'Your Runekin are fully rested.');
-    } else if (i === 1) await shop();
-    else if (i === 2) await storage();
+    } else if (i === 1) await storage();
     else return speak('keeper', 'Take care out there!');
   }
 }
 
 async function shop() {
   for (let i = 0; ;) {
-    i = await choose([...ITEM_IDS.map(id => [ITEMS[id].name, '' + ITEMS[id].price]), 'Done'], { x: 140, y: 68, w: 100, at: i, info: itemInfo });
+    i = await choose([...ITEM_IDS.map(id => [ITEMS[id].name, '' + ITEMS[id].price]), 'Done'], { x: 128, y: 4, w: 112, at: i, info: itemInfo });
     const id = ITEM_IDS[i];
     if (!id) return;
     if (S.coins < ITEMS[id].price) await say('You do not have enough coins.');
@@ -3629,12 +3886,17 @@ function drawInfo(side, x, y, own) {
 }
 // The battle scene is built from the zone's own map tiles, so a fight looks like the place you walked in.
 const scenes = {};
+// a zone's colour wash: multiply keeps the pixels and shifts the mood
+function tint(g, color, w, h) {
+  if (!color) return;
+  g.globalCompositeOperation = 'multiply'; g.fillStyle = color; g.fillRect(0, 0, w, h); g.globalCompositeOperation = 'source-over';
+}
 function battleScene(theme) {
   const m = MAPS[theme] ?? MAPS.route, c = makeCanvas(240, 112), g = c.getContext('2d'), wild = m.wild?.tile;
   drawBattleBack(g, theme);
-  if (!m.dark && theme !== 'gym' && !outdoors(m)) return c; // indoors keeps the plain room
+  if (!m.dark && look(theme) !== 'gym' && !outdoors(m)) return c; // indoors keeps the plain room
   if (outdoors(m)) for (let i = 0; i < 19; i++) drawObject(g, 'T', i * 14 - 10 + i * 7 % 5, 30 + i * 5 % 7, theme, 0); // a tree line on the horizon
-  const good = m.dark ? '_mycoy' : theme === 'gym' ? 'f' : 'w.,glmyb';
+  const good = m.dark ? '_mycoy' : look(theme) === 'gym' ? 'f' : 'w.,glmyb';
   let best = [0, 0], top = -1e9; // the piece of this map with the most open ground; the wild tile counts double
   for (let y = 0; y + 4 <= m.rows.length; y++) for (let x = 0; x + 15 <= m.rows[0].length; x++) {
     let n = 0;
@@ -3646,6 +3908,7 @@ function battleScene(theme) {
   each((t, x, y) => drawGround(g, t, x, y, 0, theme));
   each((t, x, y) => drawObject(g, t, x, y, theme, 0));
   g.restore();
+  tint(g, m.tint, 240, 112);
   g.fillStyle = 'rgba(20,16,40,.3)'; // a soft ground shadow under each Runekin
   for (const [x, y, rx, ry] of [[184, 76, 44, 9], [60, 108, 58, 12]]) for (let k = -ry; k <= ry; k++) { const half = Math.round(rx * Math.sqrt(1 - (k / ry) ** 2)); g.fillRect(x - half, y + k, half * 2, 1); }
   return c;
@@ -3775,17 +4038,17 @@ async function grow(mon, side) {
 }
 
 // Returns true if the foe is caught.
-async function throwRune() {
+async function throwRune(id = 'rune') {
   const mon = B.foe.mon, r = { x: 60, y: 90, open: false };
-  S.items.rune--;
-  await tell('You threw a RUNE!');
+  S.items[id]--;
+  await tell(`You threw a ${ITEMS[id].name.toUpperCase()}!`);
   B.rune = r;
   for (let i = 0; i <= 24; i++) { r.x = 60 + 124 * i / 24; r.y = 90 - 45 * i / 24 - Math.sin(Math.PI * i / 24) * 30; await step(); }
   r.open = true; B.foe.white = true;
   await wait(12);
   r.open = false; B.foe.white = false; B.foe.hide = true;
   while (r.y < 70) { r.y += 2; await step(); }
-  const caught = Math.random() < catchChance(mon);
+  const caught = Math.random() < Math.min(1, catchChance(mon) * ITEMS[id].bind);
   for (let shakes = caught ? 3 : Math.floor(Math.random() * 3); shakes > 0; shakes--) {
     await wait(16);
     sfx('cursor');
@@ -3848,11 +4111,12 @@ async function playerTurn() {
       if (slot) await tell('No PP left for that move!');
     } else if (at === 1) {
       const id = await pickItem();
-      if (id === 'salve' && await useSalve()) { await drain(); return {}; }
-      if (id !== 'rune') continue;
+      if ((ITEMS[id]?.heal || ITEMS[id]?.revive) && await useHeal(id)) { await drain(); return {}; }
+      if (id && !ITEMS[id].bind) { if (ITEMS[id].heal == null && !ITEMS[id].revive) await tell('That cannot be used in battle.'); continue; }
+      if (!id) continue;
       if (B.trainer) await tell("You cannot bind another trainer's Runekin!");
       else if (S.party.length === 6 && S.box.length >= MAX_BOX) await tell('Your team and storage are both full!');
-      else return await throwRune() ? { end: 'caught' } : {};
+      else return await throwRune(id) ? { end: 'caught' } : {};
     } else if (at === 2) {
       const next = await pickFighter(true);
       if (!next) continue;
@@ -3922,7 +4186,7 @@ async function fight(foes, trainer = null) {
   }
   await fadeTo(0);
   if (lost) await say('You made it back safely, and your Runekin are fully rested. Try again when you are ready!');
-  return !lost;
+  return !lost && result; // true-ish unless lost: 'won', 'caught' or 'ran'
 }
 
 async function evolution(mon) {
