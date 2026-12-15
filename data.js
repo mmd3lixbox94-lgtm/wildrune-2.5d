@@ -317,7 +317,7 @@ const MAPS = {
       { id: 'oz', x: 39, y: 22, dir: 'left', look: person('#383030', '#a05848', '#484848', '#c8a040'),
         trainer: { name: 'Digger Oz', coins: 300, team: [['stone', 12]], intro: 'This is MY secret lake!', lose: 'Fine, we can share it.', after: 'Scorch marks on the ceiling. What could reach up there?' } },
       { id: 'sable', x: 36, y: 5, dir: 'down', look: person('#303050', '#383848', '#282838'), gives: 'stone',
-        trainer: { name: 'Rival Sable', coins: 400, team: [['storm', 11], ['stone', 11], ['counter', 12]], intro: "The ECHO STONE? I found it first. Beat me and it's yours.", lose: 'Hmph. You earned it.', after: 'Brann is waiting in Fernhollow. Try not to embarrass me.' } }] },
+        trainer: { name: 'Rival Sable', coins: 400, team: [['storm', 11], ['stone', 11], ['counter', 12]], talk: [['sable', 'There you are. Took you long enough.'], ['me', 'Sable? What are you doing this deep in the cave?'], ['sable', 'Same as you. The ECHO STONE opens the GYM, and I need that badge.'], ['sable', 'Every badge gets me closer to CINDERPEAK.'], ['me', 'Cinderpeak... that is where my dad went.'], ['sable', 'I know. My mom went up with him.'], ['sable', 'Everyone says IGNAROK is a monster. I am going to prove it.'], ['me', 'My dad thought it was only scared.'], ['sable', 'Then he was wrong! Enough talk.']], intro: "The ECHO STONE? I found it first. Beat me and it's yours.", lose: 'Hmph. You earned it.', after: 'Brann is waiting in Fernhollow. Try not to embarrass me.' } }] },
 
   mistmarsh: { name: 'Mistmarsh', art: 'route', tint: '#90b4a4', fx: 'fog', wild: { tile: 'w', rate: .1, levels: [12, 16], night: ['newt', 'newt', 'storm', 'gecko'], lines: ['newt', 'newt', 'newt', 'leaf', 'beetle', 'water', 'gecko'] }, rows: [
     'TTTTTTTTppTTTTTTTTTTTTTTTTTTTTTTTTTT',
@@ -446,7 +446,7 @@ const MAPS = {
       { id: 'abe', x: 25, y: 18, dir: 'left', look: person('#c8c0b0', '#806040', '#504838', '#605040'),
         trainer: { name: 'Ruin Scholar Abe', coins: 700, team: [['gecko', 23], ['stone', 24], ['owl', 24]], intro: 'These stones are older than Darksasia itself. Let me show you why!', lose: 'Fascinating...', after: 'The rune stones answer to the shards. Legends say so, anyway.' } },
       { id: 'sable2', x: 18, y: 8, dir: 'down', look: person('#303050', '#383848', '#282838'), gives: 'shard3',
-        trainer: { name: 'Rival Sable', coins: 1200, team: [['owl', 25], ['stone', 26], ['counter', 28]], intro: 'So you climbed up here too. The last RUNE SHARD is mine!', lose: 'Again?! Fine. Take it. Wake that legend if you dare.', after: 'Next time I will win. Count on it.' } }] },
+        trainer: { name: 'Rival Sable', coins: 1200, team: [['owl', 25], ['stone', 26], ['counter', 28]], talk: [['sable', 'The wind up here... you can see all the way to CINDERPEAK.'], ['me', 'The smoke is getting thicker.'], ['sable', 'IGNAROK is waking up. Just like ten years ago.'], ['sable', 'I found carvings in these ruins. The same rune as on your dad\'s stone.'], ['sable', 'They say the shards were never meant to wake it. They were meant to calm it.'], ['me', 'So my dad was right.'], ['sable', 'Maybe. But I need to see it with my own eyes.'], ['sable', 'So I need that last shard more than you do.']], intro: 'So you climbed up here too. The last RUNE SHARD is mine!', lose: 'Again?! Fine. Take it. Wake that legend if you dare.', after: 'Next time I will win. Count on it.' } }] },
   hollow: { name: "Ignarok's Hollow", art: 'cave', tint: '#ffb8a0', dark: true, rows: [
     '#####################',
     '#####################',
@@ -505,7 +505,7 @@ const MAPS = {
   home: { name: 'Home', rows: [
     'WWWWWWWWWWW', 'WWWWWWWWWWW', 'svvfxfhffdd', 'fffffffffff', 'fffttffffff', 'fffttfuuuff', 'hfffffuuuff', 'fffffrffffh'],
     warps: [{ x: 5, y: 7, to: 'town', tx: 11, ty: 26 }],
-    npcs: [{ id: 'mom', x: 7, y: 4, dir: 'left', look: { ...person('#704030', '#e0a0a8', '#8078a0'), long: true }, lines: ['You saw it too, the thing in the sky?', 'The Professor is in his LAB, up the road. Be careful out there.'] }] },
+    npcs: [{ id: 'mom', x: 7, y: 4, dir: 'left', look: { ...person('#704030', '#e0a0a8', '#8078a0'), long: true }, lines: ["Do you still have your father's RUNE STONE? Good.", 'The Professor is in his LAB, up the road. Be careful out there.'] }] },
 
   hut: { name: "Marlow's Hut", rows: [
     'WWWWWWWWWWW', 'WWWWWWWWWWW', 'sssssfxffhd', 'fffffffffff', 'ttffffffuuf', 'fffffffuuff', 'hffffffffff', 'fffffrfffff'],
