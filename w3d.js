@@ -37,16 +37,16 @@ const placeOf = theme => PLACES[theme] ?? (MAPS[theme]?.rows.some(r => r.include
 
 // Sun, sky and air for an hour of the day
 function daylight(hour, night, dusk, battle) {
-  const t = clamp01((hour - 6) / 12), gold = Math.max(dusk, smooth(8.5, 6, hour) * (1 - night)), day = 1 - night;
-  const sun = battle ? unit([-.6, .38 - .1 * gold, -.7]) : unit([-.74 + t * 1.25, .64 - Math.abs(t - .5) * .36 - .1 * gold, .34]);
-  const warm = mixA([3.35, 2.86, 2.12], [3.5, 1.9, .95], gold), moon = [.2, .29, .5];
+  const t = clamp01((hour - 6) / 12), noon = 1 - Math.abs(t - .5) * 2, gold = Math.max(dusk, smooth(8.5, 6, hour) * (1 - night)), day = 1 - night;
+  const sun = battle ? unit([-.6, .38 - .1 * gold, -.7]) : unit([-.8 + t * 1.45, .5 + .34 * noon - .1 * gold, .34]);
+  const warm = mixA(mixA([3.4, 2.75, 1.9], [3.3, 3, 2.45], noon), t < .5 ? [3.4, 2, 1.2] : [3.5, 1.75, .8], gold), moon = [.2, .29, .5];
   return {
     night, gold, sun: night > .5 ? unit([-.45, .75, battle ? -.4 : .35]) : sun, sunC: warm.map((v, i) => v * day * day + moon[i] * night),
-    skyC: mixA(mixA([.56, .72, .98], [.62, .56, .72], gold), [.055, .085, .19], night), groundC: mixA([.25, .25, .15], [.03, .04, .07], night),
-    fogC: mixA(mixA([.56, .7, .86], [.82, .56, .46], gold), [.022, .038, .085], night), fogSun: mixA(mixA([1.15, .93, .62], [1.5, .72, .32], gold), [.05, .08, .16], night),
+    skyC: mixA(mixA([.56, .72, .98], t < .5 ? [.56, .58, .82] : [.64, .52, .7], gold), [.055, .085, .19], night), groundC: mixA([.25, .25, .15], [.03, .04, .07], night),
+    fogC: mixA(mixA([.56, .7, .86], t < .5 ? [.78, .62, .62] : [.84, .5, .38], gold), [.022, .038, .085], night), fogSun: mixA(mixA([1.15, .93, .62], [1.5, .72, .32], gold), [.05, .08, .16], night),
     zenith: mixA(mixA([.07, .2, .56], [.13, .16, .42], gold), [.004, .009, .032], night), horizon: mixA(mixA([.5, .69, .93], [.98, .58, .4], gold), [.024, .042, .095], night),
     cloudC: mixA(mixA([1.02, .98, .98], [1.15, .72, .58], gold), [.05, .07, .13], night),
-    spriteSun: mixA(mixA([.5, .45, .37], [.56, .37, .2], gold), [.05, .07, .13], night), spriteSky: mixA(mixA([.5, .52, .57], [.46, .42, .48], gold), [.2, .25, .42], night),
+    spriteSun: mixA(mixA([.5, .45, .37], [.58, .36, .2], gold), [.05, .07, .13], night), spriteSky: mixA(mixA([.5, .52, .57], [.46, .42, .48], gold), [.2, .25, .42], night),
   };
 }
 
@@ -362,18 +362,20 @@ function arenaLevel(theme) {
 }
 
 // ---- one frame ----
+const CALM = { sun: 1, grey: 0, pale: 1, cloud: .5, rain: 0, snow: 0, wind: 1, fog: 1 }; // fair weather; game.js sends its own numbers
 const gameBox = canvas => { const r = canvas.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height, W: innerWidth, H: innerHeight }; };
 let cam = null; // the camera of the last frame, for clicks and speech bubbles
-function camera(canvas, info) {
-  const b = gameBox(canvas), battle = info.kind === 'battle', fov = battle ? ARENA.fov : 33 * Math.PI / 180, pitch = battle ? ARENA.pitch : 33.5 * Math.PI / 180;
+function camera(canvas, info) { // info.zoom: how far away the camera stands, 1 is normal
+  const zoom = info.zoom ?? 1;
+  const b = gameBox(canvas), battle = info.kind === 'battle', fov = battle ? ARENA.fov : 33 * Math.PI / 180, pitch = battle ? ARENA.pitch : (33.5 + (zoom < 1 ? (zoom - 1) * 14 : (zoom - 1) * 7)) * Math.PI / 180; // close up it looks more along the ground
   let eye;
   if (battle) { const sway = info.calm ? 0 : info.time; eye = [ARENA.eye[0] + Math.sin(sway * .21) * .035 + (info.shake ?? 0) * .02 * Math.sin(sway * 90), ARENA.eye[1] + Math.sin(sway * .33) * .02, ARENA.eye[2]]; }
-  else { const far = 14.6, [x, z] = info.target; eye = [x, Math.sin(pitch) * far + .5, z + Math.cos(pitch) * far]; }
+  else { const far = 14.6 * zoom, [x, z] = info.target; eye = [x, Math.sin(pitch) * far + .5, z + Math.cos(pitch) * far]; }
   const fwd = [0, -Math.sin(pitch), -Math.cos(pitch)], view = lookAt(eye, fwd), lens = mul(perspective(fov, W / H, .5, 160), view);
   // the game's rectangle keeps the framing; whatever else the window has shows more of the world around it
   const sx = b.w / b.W, sy = b.h / b.H, ox = (b.x + b.w / 2) / b.W * 2 - 1, oy = 1 - (b.y + b.h / 2) / b.H * 2;
   const vp = mul(new Float32Array([sx, 0, 0, 0, 0, sy, 0, 0, 0, 0, 1, 0, ox, oy, 0, 1]), lens);
-  return cam = { eye, fwd, lens, vp, inv: invert(vp), lensBack: invert(lens), box: b, fov, pitch };
+  return cam = { eye, fwd, lens, vp, inv: invert(vp), lensBack: invert(lens), box: b, fov, pitch, zoom };
 }
 // Game coordinates (240x160) to a ray, and back
 function ray(x, y) { const p = apply(cam.lensBack, [x / W * 2 - 1, 1 - y / H * 2, 1]); return unit(p.slice(0, 3).map((v, i) => v - cam.eye[i])); }
@@ -398,29 +400,68 @@ function pass(name, target, values) {
   use(name, values); gl.drawArrays(gl.TRIANGLES, 0, 3);
 }
 
-// info: { kind: 'world' | 'battle', theme, target [x, z], hour, night, dusk, time, sprites, hole, fade, fadeColor, flash, dim, shake, weather, quality 1 or 2 }
+// Grass remembers who walked through it: a field of springs around the player, pushed away and along by every passer-by and swinging back by itself.
+const FIELD = 64, CELL = .25, field = { v: new Float32Array(FIELD * FIELD * 4), speed: new Float32Array(FIELD * FIELD * 2), last: new WeakMap(), t: 0, level: null, tex: null };
+function trample(level, info, mid) {
+  const { v, speed } = field, dt = Math.min(.05, Math.max(0, info.time - field.t)); field.t = info.time;
+  if (field.level !== level) { field.level = level; v.fill(0); speed.fill(0); }
+  if (dt > 0) {
+    for (let i = 0; i < FIELD * FIELD; i++) { // a damped spring: back upright in about a second, with a small swing
+      const a = i * 4, b = i * 2; if (!v[a + 2] && !v[a] && !v[a + 1] && !speed[b]) continue;
+      for (const k of [0, 1]) { speed[b + k] += (-18 * v[a + k] - 4.6 * speed[b + k]) * dt; v[a + k] += speed[b + k] * dt; }
+      v[a + 2] *= Math.exp(-1.5 * dt); if (v[a + 2] < .004) v[a + 2] = 0;
+      if (Math.abs(v[a]) + Math.abs(v[a + 1]) + Math.abs(speed[b]) + Math.abs(speed[b + 1]) < .004) { v[a] = v[a + 1] = speed[b] = speed[b + 1] = 0; }
+    }
+    for (const p of info.sprites) {
+      if (p.shadow === 0 || Math.abs(p.x - mid[0]) > 7.5 || Math.abs(p.z - mid[1]) > 7.5) continue;
+      const key = p.who ?? p.canvas, was = field.last.get(key) ?? [p.x, p.z], mx = p.x - was[0], mz = p.z - was[1], go = Math.min(1, Math.hypot(mx, mz) / dt / 3), l = Math.hypot(mx, mz) || 1; field.last.set(key, [p.x, p.z]);
+      const r = Math.min(1.5, p.w * (p.foot ?? .42) * 1.25 + .12), up = Math.max(0, 1 - (p.lift ?? 0) * 2), n = Math.ceil(r / CELL) + 1, ci = Math.floor(p.x / CELL), cj = Math.floor(p.z / CELL);
+      for (let j = -n; j <= n; j++) for (let i = -n; i <= n; i++) {
+        const dx = (ci + i + .5) * CELL - p.x, dz = (cj + j + .5) * CELL - p.z, d = Math.hypot(dx, dz), k = Math.max(0, 1 - d / r) * up; if (k <= 0) continue;
+        const at = (cj + j & FIELD - 1) * FIELD + (ci + i & FIELD - 1), a = at * 4, b = at * 2, s = Math.min(1, k * 1.8), tx = (dx / (d + .05) * (1 - .45 * go) + mx / l * go * .95) * s, tz = (dz / (d + .05) * (1 - .45 * go) + mz / l * go * .95) * s;
+        if (Math.hypot(tx, tz) < Math.hypot(v[a], v[a + 1]) * .6) continue;
+        const e = 1 - Math.exp(-16 * dt); v[a] += (tx - v[a]) * e; v[a + 1] += (tz - v[a + 1]) * e; speed[b] = speed[b + 1] = 0; v[a + 2] = Math.max(v[a + 2], k);
+      }
+    }
+  }
+  if (!field.tex) field.tex = texture(FIELD, FIELD, [gl.RGBA16F, gl.RGBA, gl.FLOAT], v, { wrap: gl.REPEAT });
+  else { gl.bindTexture(gl.TEXTURE_2D, field.tex); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, FIELD, FIELD, gl.RGBA, gl.FLOAT, v); }
+}
+
+const air = { gust: 0, t: 0, wet: 0, snow: 0 }; // what the weather has done so far
+// info: { kind: 'world' | 'battle', theme, target [x, z], hour, night, dusk, time, sprites, hole, fade, fadeColor, flash, dim, shake, air (the weather in numbers), bolt (lightning, 0 to 1), zoom, quality 1 or 2 }
 // sprite: { canvas, corners | x, z, w, h, lift, ground, white, fire, mirror, shadow, live }
 function render(canvas, info) {
   if (!gl) start(canvas);
   const level = info.kind === 'battle' ? levelFor('arena ' + (placeOf(info.theme) === MEADOW ? '' : info.theme), () => arenaLevel(info.theme)) : levelFor(info.theme, () => mapLevel(info.theme));
   const inside = level.look.inside;
-  if (level.room) { const { w, h } = level.room, [x, z] = info.target, into = (v, a, b) => a > b ? (a + b) / 2 : Math.min(b, Math.max(a, v)); info = { ...info, target: [into(x, 5, w - 5), into(z, 4.2, h - 3.8)] }; } // a small room is shown whole
-  if (inside) info = { ...info, weather: null, night: inside === 'cave' ? 1 : info.night };
+  if (level.room) { const { w, h } = level.room, [x, z] = info.target, into = (v, a, b) => a > b ? (a + b) / 2 : Math.min(b, Math.max(a, v)); const k = info.zoom ?? 1; info = { ...info, target: [into(x, 5 * k, w - 5 * k), into(z, 2 + 2.2 * k, h - 3.8 * k)] }; } // a small room is shown whole
+  if (inside) info = { ...info, air: null, bolt: 0, night: inside === 'cave' ? 1 : info.night };
+  const sky = { ...CALM, ...info.air }, zoom = info.kind === 'battle' ? 1 : info.zoom ?? 1, wide = Math.max(1, zoom), dt = Math.min(.1, Math.max(0, info.time - air.t));
+  air.t = info.time; air.gust += info.calm ? 0 : dt * (.55 + .45 * sky.wind);
+  const settle = (now, to, up, down) => now + (to - now) * (1 - Math.exp(-dt * (to > now ? up : down)));
+  if (!inside) { air.wet = settle(air.wet, Math.min(1, sky.rain * 1.4), .35, .12); air.snow = settle(air.snow, sky.snow, .16, .2); }
+  const wet = inside === 'cave' ? [level.look.hot ? 0 : .55, 0] : inside ? [0, 0] : [air.wet, air.snow];
   out.style.display = 'block';
   pace();
   const ratio = Math.min(devicePixelRatio, 2), full = Math.min(1, (info.quality > 1 ? 2560 : 1600) / (innerWidth * ratio)), px = Math.max(320, Math.round(innerWidth * ratio * full * scale)), py = Math.max(200, Math.round(innerHeight * ratio * full * scale));
   if (out.width !== px || out.height !== py) { out.width = px; out.height = py; }
   resize(px, py);
-  const c = camera(canvas, info), open = daylight(info.hour, info.night, info.dusk, info.kind === 'battle'), look = level.look, light = inside ? shelter(open, look, info.kind === 'battle') : open, battle = info.kind === 'battle', weather = info.weather;
-  if (weather === 'rain' || weather === 'storm') { const k = weather === 'storm' ? .34 : .52; light.sunC = light.sunC.map(v => v * k * .5); for (const n of ['skyC', 'fogC', 'zenith', 'horizon', 'cloudC', 'fogSun']) light[n] = mixA(light[n], [.3, .35, .42].map(v => v * (1 - info.night * .85)), .62).map(v => v * (k + .3)); light.spriteSun = light.spriteSun.map(v => v * .35); }
-  if (weather === 'sun') { light.sunC = light.sunC.map((v, i) => v * [1.22, 1.14, 1][i]); light.fogSun = light.fogSun.map(v => v * 1.35); }
+  const c = camera(canvas, info), open = daylight(info.hour, info.night, info.dusk, info.kind === 'battle'), look = level.look, light = inside ? shelter(open, look, info.kind === 'battle') : open, battle = info.kind === 'battle';
+  if (!inside) { // clouds take the sun and grey the sky; lightning lights it up for a moment
+    const { grey } = sky, dull = [.5, .57, .66].map(v => v * sky.pale * (1 - info.night * .88)), flash = info.bolt ?? 0;
+    light.sunC = light.sunC.map(v => v * sky.sun);
+    for (const n of ['skyC', 'fogC', 'zenith', 'horizon', 'cloudC', 'fogSun']) light[n] = mixA(light[n], dull, grey * .85).map((v, i) => v * (n === 'fogSun' && sky.sun > 1 ? 1.3 : 1) + [.75, .85, 1.1][i] * flash * (n === 'skyC' ? 1.1 : .5));
+    light.spriteSun = light.spriteSun.map((v, i) => v * Math.min(1.1, .3 + sky.sun * .7) + [.5, .55, .7][i] * flash); light.spriteSky = light.spriteSky.map(v => v * (1 - grey * .16));
+    light.sunC = light.sunC.map((v, i) => v + [1.6, 1.9, 2.6][i] * flash);
+  }
 
   // the sun's own camera, moved in whole shadow pixels so shadows do not crawl
-  const reach = battle ? 17 : 19, mid = battle ? [1, 0, -4] : [info.target[0], 0, info.target[1] - 3.5], s = light.sun, side = unit([s[2], 0, -s[0]]), up = [s[1] * side[2] - s[2] * side[1], s[2] * side[0] - s[0] * side[2], s[0] * side[1] - s[1] * side[0]];
+  const reach = battle ? 17 : 19 * Math.max(.72, zoom), mid = battle ? [1, 0, -4] : [info.target[0], 0, info.target[1] - 3.5], s = light.sun, side = unit([s[2], 0, -s[0]]), up = [s[1] * side[2] - s[2] * side[1], s[2] * side[0] - s[0] * side[2], s[0] * side[1] - s[1] * side[0]];
   const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], step = reach * 2 / shadowSize, sxm = Math.round(dot(mid, side) / step) * step, sym = Math.round(dot(mid, up) / step) * step, szm = dot(mid, s), D = 34;
   const sunVP = new Float32Array([side[0] / reach, up[0] / reach, -s[0] / D, 0, side[1] / reach, up[1] / reach, -s[1] / D, 0, side[2] / reach, up[2] / reach, -s[2] / D, 0, -sxm / reach, -sym / reach, szm / D, 1]);
 
-  const lamps = level.lamps.map(l => ({ l, d: Math.hypot(l[0] - c.eye[0], l[2] - c.eye[2] + 12) })).filter(o => o.d < 22 && (o.l[5] || info.night > .02)).sort((a, b) => a.d - b.d).slice(0, 10);
+  const lamps = level.lamps.map(l => ({ l, d: Math.hypot(l[0] - c.eye[0], l[2] - c.eye[2] + (battle ? 12 : 12 * zoom)) })).filter(o => o.d < 22 * wide && (o.l[5] || info.night > .02)).sort((a, b) => a.d - b.d).slice(0, 10);
   const lights = new Float32Array(48), lightC = new Float32Array(36); let lightN = 0;
   const addLight = (x, y, z, r, color, k = 1) => { if (lightN < 12) { lights.set([x, y, z, r], lightN * 4); lightC.set(color.map(v => v * k), lightN++ * 3); } }, flicker = l => l[5] === 'fire' && !info.calm ? .9 + .1 * Math.sin(info.time * 8 + l[0] * 5) * Math.sin(info.time * 13 + l[2]) : 1;
   if (inside === 'cave' && info.hole) addLight(info.hole[0], 1.9, info.hole[1] + 1.5, 8, look.hot ? [1.7, 1.1, .7] : [1.75, 1.35, .9]); // the lantern you carry
@@ -432,12 +473,13 @@ function render(canvas, info) {
   if (info.hole && inside !== 'cave') { const q = apply(c.vp, [info.hole[0], .75, info.hole[1]]), r = apply(c.vp, [info.hole[0] + 2.1, .75, info.hole[1]]); hole = [(q[0] + 1) / 2 * px, (q[1] + 1) / 2 * py, Math.abs(r[0] - q[0]) / 2 * px, q[3]]; }
   const V = {
     uVP: c.vp, uSunVP: sunVP, uEye: c.eye, uFwd: c.fwd, uSun: light.sun, uSunC: light.sunC, uSkyC: light.skyC, uGroundC: light.groundC, uFogC: light.fogC, uFogSun: light.fogSun, uTint: look.tint,
-    uFog: [look.fog[0] * (weather ? 1.5 : 1) * (battle ? .95 : 1), look.fog[1], battle ? 9 : 13, inside ? 0 : weather ? .3 : .8], uWind: inside ? .1 : 1, uTime: info.calm ? 0 : info.time, uNight: info.night, uDim: 1 - (info.dim ?? 0), uExposure: .74, uShadow: shadow.tex, uNoise: textures.noise,
+    uFog: [look.fog[0] * sky.fog * (battle ? .95 : 1 / wide), look.fog[1], (battle ? 9 : 13 * zoom) / (1 + Math.max(0, sky.fog - 2) * .14), inside ? 0 : .8 * (1 - sky.grey)], uWind: inside ? .1 : sky.wind, uGust: air.gust, uWet: wet, uTrail: null, uTrailAt: [0, 0, 1 / (FIELD * CELL), 7.8], uTime: info.calm ? 0 : info.time, uNight: info.night, uDim: 1 - (info.dim ?? 0), uExposure: .74, uShadow: shadow.tex, uNoise: textures.noise,
     uLights: lights, uLightC: lightC, uLightN: lightN, uBlobs: blobs, uBlobN: people.length, uHole: hole, uHoleIn: inside === 'room' && info.hole ? [.9, info.hole[1] + .1] : [0, 0], uLeaves: textures.leaves, uLabels: textures.labels ??= texture(0, 0, [gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE], NATURE.labelMap(), { mips: true }), uMoss: look.moss,
     uGround: level.ground, uArea: level.area, uGrassA: lin(look.grassA), uGrassB: lin(look.grassB), uGrassDry: lin(look.dry), uDirtC: lin(look.dirt), uRockC: lin(look.rock), uWaterC: lin(look.water),
-    uSpriteSun: light.spriteSun, uSpriteSky: light.spriteSky, uRim: [Math.sign(s[0]) * 1.2, -1.2], uBack: c.inv, uZenith: light.zenith, uHorizon: light.horizon, uCloudC: light.cloudC, uLand: [.85, .035, weather ? .36 : .5, info.night], uCasting: false,
+    uSpriteSun: light.spriteSun, uSpriteSky: light.spriteSky, uRim: [Math.sign(s[0]) * 1.2, -1.2], uBack: c.inv, uZenith: light.zenith, uHorizon: light.horizon, uCloudC: light.cloudC, uLand: [.85, .035, sky.cloud, info.night * (1 - sky.grey)], uCasting: false,
   };
 
+  const at = battle ? [.5, -1] : [info.target[0], info.target[1]]; if (level.grass?.total) trample(level, info, at); V.uTrail = field.tex; V.uTrailAt[0] = at[0]; V.uTrailAt[1] = at[1];
   // which copies can be seen, or throw a shadow into what can be seen
   const shown = [];
   for (const name in level.copies) {
@@ -470,8 +512,8 @@ function render(canvas, info) {
   gl.disable(gl.SAMPLE_ALPHA_TO_COVERAGE);
   if (level.grass) { use('grass', V); gl.bindVertexArray(level.grass.vao); gl.bindBuffer(gl.ARRAY_BUFFER, level.grass.buffer); }
   for (const k of level.grass?.chunks ?? []) {
-    const d = Math.hypot(k.x - c.eye[0], k.z - c.eye[2], c.eye[1]); if (d > 46 || !visible(c.vp, k.x, 0, k.z, 3)) continue;
-    const n = Math.ceil(k.count * (info.quality > 1 ? 1 : .6) * Math.min(1, Math.max(.16, 1.45 - d * .036)));
+    const d = Math.hypot(k.x - c.eye[0], k.z - c.eye[2], c.eye[1]); if (d > 46 * wide || !visible(c.vp, k.x, 0, k.z, 3)) continue;
+    const n = Math.ceil(k.count * (info.quality > 1 ? 1 : .6) * Math.min(1, Math.max(.16, 1.45 - d * .036 / wide)));
     gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 32, k.from * 32); gl.vertexAttribDivisor(0, 1);
     gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 32, k.from * 32 + 16); gl.vertexAttribDivisor(1, 1);
     gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 7, n);
@@ -488,14 +530,14 @@ function render(canvas, info) {
   gl.disable(gl.DEPTH_TEST); gl.depthMask(false); gl.bindVertexArray(quad);
   const t = targets, base = { ...V, uInv: c.inv, uB: null, uC: null, uD: null }, size = o => [1 / o.w, 1 / o.h];
   pass('ao', t.ao, { ...base, uA: t.z, uPx: size(t.ao) }); pass('aoBlur', t.aoSoft, { ...base, uA: t.ao.tex, uPx: size(t.ao) });
-  pass('shafts', t.shafts, { ...base, uA: t.z, uPx: size(t.shafts), uAir: [inside ? battle ? .13 : inside === 'room' ? .12 * (1 - info.night * .8) : .01 : (battle ? .05 : .016) * (1 - info.night * .6) * (weather && weather !== 'sun' ? .3 : 1), battle ? 26 : 30, inside ? 1 : 0] });
+  pass('shafts', t.shafts, { ...base, uA: t.z, uPx: size(t.shafts), uAir: [inside ? battle ? .13 : inside === 'room' ? .12 * (1 - info.night * .8) : .01 : (battle ? .05 : .016) * (1 - info.night * .6) * (1 - .75 * sky.grey), battle ? 26 : 30 * wide, inside ? 1 : 0] });
   pass('blur', t.shaftsB, { ...base, uA: t.shafts.tex, uPx: [1 / t.shafts.w, 0] }); pass('blur', t.shafts, { ...base, uA: t.shaftsB.tex, uPx: [0, 1 / t.shafts.h] });
   pass('combine', t.lit, { ...base, uA: t.scene.tex, uB: t.aoSoft.tex, uC: t.shafts.tex, uPx: size(t.lit) });
   pass('bright', t.glow[0], { ...base, uA: t.lit.tex, uPx: size(t.lit) });
   for (let i = 1; i < t.glow.length; i++) pass('shrink', t.glow[i], { ...base, uA: t.glow[i - 1].tex, uPx: size(t.glow[i - 1]) });
   for (let i = t.up.length - 1; i >= 0; i--) { const from = i === t.up.length - 1 ? t.glow[i + 1] : t.up[i + 1]; pass('grow', t.up[i], { ...base, uA: from.tex, uB: t.glow[i].tex, uPx: size(from) }); }
-  const b = c.box, far = battle ? null : Math.hypot(14.6);
-  pass('final', null, { ...base, uA: t.lit.tex, uB: t.z, uC: t.up[0].tex, uPx: [1 / px, 1 / py], uFocus: battle ? [6.2, 17, .035, py / 190] : [far - 4.6, far + 8, .045, py / 230], uFade: [...lin(info.fadeColor ?? '#000000').map(v => v ** (1 / 2.2)), info.fade ?? 0], uFlash: info.flash ? [...lin(info.flash.c).map(v => v ** (1 / 2.2)), info.flash.a] : [0, 0, 0, 0], uRain: [weather === 'storm' ? 1 : weather === 'rain' ? .6 : 0, +(weather === 'storm'), +(weather === 'sun')], uView: [(b.x + b.w / 2) / b.W, 1 - (b.y + b.h / 2) / b.H, Math.max(b.w, b.W * .8) / b.W, Math.max(b.h, b.H * .8) / b.H] });
+  const b = c.box, far = 14.6 * zoom;
+  pass('final', null, { ...base, uA: t.lit.tex, uB: t.z, uC: t.up[0].tex, uPx: [1 / px, 1 / py], uFocus: battle ? [6.2, 17, .035, py / 190] : [far - 4.6 * zoom, far + 8 * zoom, .045 / zoom, py / 230], uFade: [...lin(info.fadeColor ?? '#000000').map(v => v ** (1 / 2.2)), info.fade ?? 0], uFlash: info.flash ? [...lin(info.flash.c).map(v => v ** (1 / 2.2)), info.flash.a] : [0, 0, 0, 0], uRain: [sky.rain * .55, sky.snow, sky.wind], uView: [(b.x + b.w / 2) / b.W, 1 - (b.y + b.h / 2) / b.H, Math.max(b.w, b.W * .8) / b.W, Math.max(b.h, b.H * .8) / b.H] });
   gl.depthMask(true);
 }
 // Too slow for a while: draw fewer pixels. Never more again in the same visit, so it does not hunt up and down.

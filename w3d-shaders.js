@@ -4,7 +4,9 @@ const COMMON = `
 uniform mat4 uVP, uSunVP;
 uniform vec3 uEye, uFwd, uSun, uSunC, uSkyC, uGroundC, uFogC, uFogSun, uTint;
 uniform vec4 uFog;            // density, height falloff, start, strength of cloud shadows
-uniform float uTime, uNight, uDim, uExposure, uWind;
+uniform float uTime, uNight, uDim, uExposure, uWind, uGust; // uGust: a clock that runs faster in strong wind
+uniform vec2 uWet;            // how wet and how snowed-on the ground is
+uniform sampler2D uTrail; uniform vec4 uTrailAt; // how everyone walking by has pushed the grass: x, z, down; middle x, z, 1 / size, reach
 uniform highp sampler2DShadow uShadow;
 uniform sampler2D uNoise;
 uniform vec4 uLights[12]; uniform vec3 uLightC[12]; uniform int uLightN;
@@ -15,9 +17,9 @@ const float PI = 3.14159265;
 float ign(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(.06711056, .00583715)))); }
 vec4 noise(vec2 p) { return textureLod(uNoise, p, 0.); }
 vec3 windAt(vec2 p) { // how far a blade tip leans, in world units per unit of sway
-  float gust = noise(p * .011 - vec2(uTime * .022, uTime * .009)).r;
+  float gust = noise(p * .011 - vec2(uGust * .022, uGust * .009)).r;
   gust = smoothstep(.32, .72, gust);
-  float flutter = sin(uTime * 2.6 + p.x * 1.9 + p.y * 1.3) * .35 + sin(uTime * 4.3 + p.x * 3.1 - p.y * 2.2) * .16;
+  float flutter = sin(uGust * 2.6 + p.x * 1.9 + p.y * 1.3) * .35 + sin(uGust * 4.3 + p.x * 3.1 - p.y * 2.2) * .16;
   return vec3(1., -.12, .35) * (gust * 1.5 + flutter * (.35 + gust)) * uWind;
 }`;
 const LIGHT = `
@@ -50,6 +52,12 @@ vec3 lit(vec3 albedo, vec3 n, vec3 p, float sun, float ao, float thin) {
     l += uLightC[i] * k * k * (.35 + .65 * max(dot(n, d / max(r, .01)), 0.));
   }
   return albedo * l;
+}
+vec3 snowed(vec3 c, vec3 n, vec3 p, float k) { return uWet.y > 0. ? mix(c, vec3(.78, .83, .92), smoothstep(.75, .35, noise(p.xz * .21).r + noise(p.xz * .9).b * .25 + (1. - uWet.y) * .9 - n.y * .25) * smoothstep(.25, .7, n.y) * k) : c; }
+vec3 lampShine(vec3 n, vec3 p, float k) { // lamps mirrored in wet stone and puddles
+  vec3 o = vec3(0), v = normalize(uEye - p);
+  for (int i = 0; i < uLightN; i++) { vec3 d = uLights[i].xyz - p; float r = length(d), f = max(0., 1. - r / (uLights[i].w * 1.5)); o += uLightC[i] * f * f * pow(max(dot(n, normalize(d / max(r, .01) + v)), 0.), 70.); }
+  return o * k;
 }
 vec3 fogged(vec3 c, vec3 p) {
   vec3 d = p - uEye; float far = max(0., length(d) - uFog.z);
@@ -163,6 +171,7 @@ void main() {
   else if (vMat == 20) { c *= mix(.9, 1.02, smoothstep(.46, .5, abs(fract(vUv.x * 2.2) - .5) * 2.)) * (.9 + texture(uNoise, p.xy * .3 + p.z * .2).r * .2); ao = mix(.72, 1., smoothstep(0., .8, p.y)); }
   else if (vMat == 21) { glow = mix(vec3(2.1, .34, .04), vec3(3.6, 2., .62), smoothstep(.25, 1., flame * (1.35 - vUv.y * .8))); c = vec3(0); }
   if (vMat == 0) thin = .25;
+  if (vMat != 8 && vMat != 17 && vMat != 21) { c = snowed(c, vMat == 7 ? normalize(n + vec3(0, .35, 0)) : n, p, .92); c *= 1. - .22 * uWet.x * (vMat == 7 ? .5 : 1.); if (uWet.x > .05 && n.y > .3 && (vMat == 1 || vMat == 4 || vMat == 2)) shine = max(shine, uWet.x * .5); }
   float sun = shade(p, n, 10, .0021) * clouds(p);
   vec3 o = lit(c, n, p, sun, ao, thin) + glow;
   if (shine > 0.) { vec3 h = normalize(uSun + normalize(uEye - p)); o += uSunC * sun * pow(max(dot(n, h), 0.), 60.) * shine; }
@@ -193,9 +202,18 @@ void main() {
   float worn = smoothstep(.36, .62, g.r + (b.r - .5) * .5 + (d.b - .5) * .25), bare = smoothstep(.35, .6, g.b + (b.r - .5) * .4);
   vec3 c = mix(mix(grass, dirt, worn), rock, bare);
   float wet = smoothstep(.12, .5, g.g); c = mix(c, uDirtC * vec3(.5, .52, .46) * (.5 + crumb * .5), wet * .9);
-  n = bump(n, p, mix(crumb * .003 + a.r * .16 + b.r * .05, h, max(worn, bare)), 1.1);
+  float pool = uWet.x * smoothstep(.56 - uWet.x * .1, .6, a.r * .75 + b.r * .25) * max(worn, bare) * (1. - wet); // puddles gather on bare ground
+  c = mix(c * (1. - .34 * uWet.x), c * vec3(.28, .32, .36), pool);
+  n = normalize(mix(bump(n, p, mix(crumb * .003 + a.r * .16 + b.r * .05, h, max(worn, bare)), 1.1), vec3(0, 1, 0), pool * .96));
+  if (pool > .01) n = normalize(n + vec3(sin(p.x * 9. + uTime * 3.) + sin(p.z * 13. - uTime * 2.2), 0., cos(p.z * 10. + uTime * 2.7)) * .006 * pool);
+  c = snowed(c, vec3(0, 1, 0), p, (1. - pool) * mix(1., .72, worn));
   float foot = feet(p), sun = shade(p, n, 14, .0023) * clouds(p);
-  outC = vec4(fogged(lit(c, n, p, sun * mix(foot, 1., .35), foot * mix(.72, 1., max(worn, bare)), 0.), p), 1);
+  vec3 o = lit(c, n, p, sun * mix(foot, 1., .35), foot * mix(.72, 1., max(worn, bare)), 0.);
+  if (uWet.x > .02) {
+    vec3 v = normalize(uEye - p), m = reflect(-v, n); float fres = .05 + .8 * pow(1. - max(dot(n, v), 0.), 4.);
+    o += (mix(uFogC, uSkyC, clamp(m.y, 0., 1.)) * fres * foot + uSunC * sun * pow(max(dot(n, normalize(uSun + v)), 0.), 180.) * 1.6) * (pool + .1 * uWet.x) + lampShine(n, p, pool * 2.2 + .1 * uWet.x);
+  }
+  outC = vec4(fogged(o, p), 1);
 }`,
   },
   grass: {
@@ -208,9 +226,9 @@ void main() {
   float w = iLook.w * (1. - t * t * .75) * (1. + max(0., far - 10.) * .045);
   vec3 across = vec3(c, 0, s), front = vec3(-s, 0, c);
   vec3 p = iPos.xyz; float h = iPos.w, b = t * t;
-  vec2 push = vec2(0);
-  for (int i = 0; i < uBlobN; i++) { vec2 d = p.xz - uBlobs[i].xy; float r = uBlobs[i].z * .95, k = max(0., 1. - length(d) / r); push += normalize(d + .001) * k; h *= 1. - .45 * k; }
-  vec3 bend = front * iLook.y * h + windAt(p.xz) * h * .3 + vec3(push.x, 0, push.y) * .28;
+  vec4 trail = textureLod(uTrail, (p.xz) * uTrailAt.z, 0.) * smoothstep(uTrailAt.w, uTrailAt.w - 1.5, max(abs(p.x - uTrailAt.x), abs(p.z - uTrailAt.y)));
+  float down = clamp(trail.z, 0., 1.); h *= 1. - .42 * down;
+  vec3 bend = front * iLook.y * h + windAt(p.xz) * h * .3 * (1. - .6 * down) + vec3(trail.x, 0, trail.y) * (.1 + h * .85);
   p += vec3(0, h * t, 0) + bend * b - vec3(0, dot(bend, bend) * .35 * b / max(h, .05), 0) + across * side * w;
   vNrm = normalize(front * (.45 - iLook.y * .2) + across * side * .35 + vec3(0, .95, 0));
   vPos = p; vTint = vec3(t, iLook.z, smoothstep(.34, .6, iPos.w));
@@ -225,11 +243,11 @@ void main() {
   vec3 c = mix(uGrassA, uGrassB, clamp(hue * .7 + (patch_ - .4) * 1.5, 0., 1.));
   c = mix(c, uGrassDry, smoothstep(.72, 1., hue) * .6 * t + smoothstep(.55, .7, patch_) * .18);
   c = mix(c, c * vec3(.66, .92, .8), vTint.z * .55);
-  c *= .42 + 1.02 * t;
+  c *= .42 + 1.02 * t; c *= 1. - .2 * uWet.x; c = mix(c, vec3(.72, .78, .88), uWet.y * smoothstep(.25, .95, t) * .85);
   vec3 n = normalize(gl_FrontFacing ? vNrm : vNrm * vec3(-.4, 1, -.4));
   float foot = feet(vPos), sun = shade(vPos, vec3(0, 1, 0), 5, .0021) * clouds(vPos), ao = mix(.34, 1., t) * foot;
   vec3 o = lit(c, n, vPos, sun * mix(.45, 1., t) * mix(foot, 1., .3), ao, .85 * t);
-  o += uSunC * sun * pow(max(dot(n, normalize(uSun + normalize(uEye - vPos))), 0.), 22.) * .05 * t;
+  o += uSunC * sun * pow(max(dot(n, normalize(uSun + normalize(uEye - vPos))), 0.), 22.) * (.05 + .12 * uWet.x) * t;
   outC = vec4(fogged(o, vPos), 1);
 }`,
   },
@@ -331,13 +349,14 @@ Object.assign(programs, {
   // ambient occlusion from the depth picture; green keeps the distance for the blur
   ao: { vs: FULL, fs: POST + `
 void main() {
-  float z = texture(uA, vUv).r; if (z >= 1.) { outC = vec4(1, 999, 0, 1); return; }
-  vec3 p = worldAt(vUv, z), px = worldAt(vUv + vec2(uPx.x, 0), texture(uA, vUv + vec2(uPx.x, 0)).r) - p, mx = p - worldAt(vUv - vec2(uPx.x, 0), texture(uA, vUv - vec2(uPx.x, 0)).r);
-  vec3 py = worldAt(vUv + vec2(0, uPx.y), texture(uA, vUv + vec2(0, uPx.y)).r) - p, my = p - worldAt(vUv - vec2(0, uPx.y), texture(uA, vUv - vec2(0, uPx.y)).r);
+  vec2 o = vUv + uPx * .25; // the middle of a depth pixel: between two, rounding draws lines across the picture
+  float z = texture(uA, o).r; if (z >= 1.) { outC = vec4(1, 999, 0, 1); return; }
+  vec3 p = worldAt(o, z), px = worldAt(o + vec2(uPx.x, 0), texture(uA, o + vec2(uPx.x, 0)).r) - p, mx = p - worldAt(o - vec2(uPx.x, 0), texture(uA, o - vec2(uPx.x, 0)).r);
+  vec3 py = worldAt(o + vec2(0, uPx.y), texture(uA, o + vec2(0, uPx.y)).r) - p, my = p - worldAt(o - vec2(0, uPx.y), texture(uA, o - vec2(0, uPx.y)).r);
   vec3 n = normalize(cross(dot(px, px) < dot(mx, mx) ? px : mx, dot(py, py) < dot(my, my) ? py : my));
   float far = dot(p - uEye, uFwd), size = .75, turn = ign(gl_FragCoord.xy) * 6.2832, sum = 0.; vec2 r = vec2(uPx.x / uPx.y, 1.) * min(.12, size / far);
   for (int i = 0; i < 12; i++) {
-    float k = (float(i) + .6) / 12., a = float(i) * 2.39996 + turn; vec2 uv = vUv + vec2(cos(a), sin(a)) * r * k;
+    float k = (float(i) + .6) / 12., a = float(i) * 2.39996 + turn; vec2 uv = o + vec2(cos(a), sin(a)) * r * k;
     vec3 d = worldAt(uv, texture(uA, uv).r) - p; float l = dot(d, d);
     sum += max(0., dot(d, n) - .03) / (l + .04) * smoothstep(size * size * 1.4, 0., l);
   }
@@ -362,7 +381,7 @@ void main() {
   grow: { vs: FULL, fs: POST + `void main() { vec3 c = texture(uA, vUv).rgb * 4.; for (int i = 0; i < 4; i++) { vec2 o = (vec2(i & 1, i >> 1) * 2. - 1.) * uPx; c += texture(uA, vUv + o).rgb + texture(uA, vUv + vec2(o.x, 0) * (i < 2 ? 1. : 0.) + vec2(0, o.y) * (i < 2 ? 0. : 1.)).rgb; } outC = vec4(c / 12. + texture(uB, vUv).rgb, 1); }` },
   final: { vs: FULL, fs: POST + `
 uniform vec4 uFocus; // sharp from, sharp to, how fast it blurs, largest blur in pixels
-uniform vec4 uFade, uFlash; uniform vec3 uRain; uniform vec4 uView; // rain, storm, sun heat; game rectangle for the vignette
+uniform vec4 uFade, uFlash; uniform vec3 uRain; uniform vec4 uView; // rain, snow, wind; game rectangle for the vignette
 float blurAt(float far) { return clamp(max((uFocus.x - far) / (uFocus.x * .55), (far - uFocus.y) * uFocus.z), 0., 1.); }
 float distAt(vec2 uv) { float z = texture(uB, uv).r; return z >= 1. ? 90. : dot(worldAt(uv, z) - uEye, uFwd); }
 void main() {
@@ -374,8 +393,13 @@ void main() {
     sum += texture(uA, uv).rgb * k; w += k;
   }
   c = sum / w * uExposure + texture(uC, vUv).rgb * .075;
-  if (uRain.x > 0.) {
-    for (int i = 0; i < 3; i++) { float k = float(i); vec2 q = vUv * vec2(uPx.y / uPx.x, 1.) * (9. + k * 7.); q.x += q.y * .16; float lane = floor(q.x * 5.), drop = fract(q.y * .5 + uTime * (3.2 + k * .7) + fract(sin(lane * 91.7 + k) * 437.5) * 9.), in_ = step(.82 - uRain.x * .2, fract(sin(lane * 12.9 + k * 7.) * 4375.)); c += vec3(.55, .65, .8) * .16 * in_ * smoothstep(.0, .22, drop) * smoothstep(.3, .22, drop) * smoothstep(.5, .1, abs(fract(q.x * 5.) - .5)); }
+  if (uRain.y > .02) for (int i = 0; i < 4; i++) { // snow: four sheets of flakes, the near ones larger and faster
+    float k = float(i), s = 26. - k * 6.; vec2 q = vUv * vec2(uPx.y / uPx.x, 1.) * s + vec2(-uTime * uRain.z * (.5 + k * .3), uTime * (1.5 + k * .5)); q.x += sin(q.y * .7 + uTime * .6 + k) * .35;
+    vec2 cell = floor(q), r = fract(sin(vec2(dot(cell, vec2(12.9, 78.2)), dot(cell, vec2(39.3, 11.1))) + k) * 4375.5); float d = length(fract(q) - .25 - r * .5);
+    c = mix(c, vec3(.93, .96, 1.) * (.35 + .65 * dot(c, vec3(.4)) + .25), step(1. - uRain.y * .5, fract(r.x * 7. + r.y * 3.)) * smoothstep(.1 + k * .012, .03, d) * (.5 + k * .12));
+  }
+  if (uRain.x > .01) {
+    for (int i = 0; i < 3; i++) { float k = float(i); vec2 q = vUv * vec2(uPx.y / uPx.x, 1.) * (9. + k * 7.); q.x += q.y * (.05 + .1 * uRain.z); float lane = floor(q.x * 5.), drop = fract(q.y * .5 + uTime * (3.2 + k * .7) + fract(sin(lane * 91.7 + k) * 437.5) * 9.), in_ = step(1. - min(uRain.x * .4, .42), fract(sin(lane * 12.9 + k * 7.) * 4375.)); c += vec3(.55, .65, .8) * .16 * in_ * smoothstep(.0, .22, drop) * smoothstep(.3, .22, drop) * smoothstep(.5, .1, abs(fract(q.x * 5.) - .5)); }
   }
   c = (c * (2.51 * c + .03)) / (c * (2.43 * c + .59) + .14);
   c = pow(clamp(c, 0., 1.), vec3(1. / 2.2));

@@ -7,20 +7,36 @@
 <style>
   body { margin: 0; background: #14141c; color: #c8c8d0; font: 14px/1.5 system-ui, sans-serif; text-align: center; }
   canvas { display: block; margin: 0 auto; background: #000; image-rendering: pixelated; cursor: pointer; }
-  #help { margin: 0; padding: 8px 12px; }
+  #dock, .list, #help { --glass: rgba(18,36,43,.84); --edge: #5f8a86; --bone: #f1ecdc; --mist: #9fb8b4; --gold: #ffd27a; font: 13px/1.4 "Trebuchet MS", "Segoe UI", sans-serif; color: var(--bone); }
+  #dock { position: fixed; top: 10px; right: 10px; display: flex; gap: 4px; z-index: 5; }
+  #dock-camera { display: flex; }
+  #dock button { display: flex; align-items: center; justify-content: center; gap: 8px; min-width: 30px; height: 30px; padding: 0 6px; border: 0; background: var(--glass); color: var(--mist); font: inherit; cursor: pointer; transition: color .15s, background-color .15s; }
+  #dock > button, #dock-camera { clip-path: polygon(6px 0, calc(100% - 6px) 0, 100% 6px, 100% calc(100% - 6px), calc(100% - 6px) 100%, 6px 100%, 0 calc(100% - 6px), 0 6px); }
+  #dock button:hover, #dock button[aria-pressed=true] { color: var(--gold); }
+  #dock button:focus-visible { outline: 2px solid var(--gold); outline-offset: -3px; }
+  #dock-reset { min-width: 46px !important; font-variant-numeric: tabular-nums; }
+  #dock svg { width: 18px; height: 18px; flex: none; }
+  #dock[data-show=none], #dock[data-show=sky] #dock-camera, #dock[data-show=help] > :not(#dock-help, #help) { display: none; }
+  .list, #help { position: fixed; inset: 46px 10px auto auto; margin: 0; padding: 8px; border: 0; background: var(--glass); text-align: left; clip-path: polygon(9px 0, calc(100% - 9px) 0, 100% 9px, 100% calc(100% - 9px), calc(100% - 9px) 100%, 9px 100%, 0 calc(100% - 9px), 0 9px); }
+  .list h2 { margin: 0 6px 4px; font: inherit; color: var(--mist); }
+  #dock .list button { width: 158px; justify-content: flex-start; background: none; color: var(--bone); height: 27px; }
+  #dock .list button:hover, #dock .list button[aria-pressed=true] { background: rgba(255,210,122,.16); color: var(--gold); }
+  #help { width: min(380px, calc(100vw - 40px)); padding: 14px 16px; line-height: 1.75; }
+  @media (prefers-reduced-motion: no-preference) { .list:popover-open, #help:popover-open { animation: open .14s ease-out; } @keyframes open { from { opacity: 0; transform: translateY(-5px); } } }
   body.deep #screen { background: none; }
   body.bars::before { content: ''; position: absolute; inset: 0 0 auto; height: var(--screen-h); z-index: -1; background: linear-gradient(#000 8.75%, transparent 0 91.25%, #000 0); } /* the story bars, beside the canvas too */
-  body.deep #help { background: rgba(16,18,28,.72); }
   kbd { color: #fff; font: inherit; font-weight: 600; }
 </style>
 </head>
 <body>
-<canvas id="screen" width="240" height="160" role="img" aria-label="Wildrune, a Runekin-catching adventure played with the keyboard or mouse. Controls are listed below."></canvas>
-<p id="help">
+<canvas id="screen" width="240" height="160" role="img" aria-label="Wildrune, a Runekin-catching adventure played with the keyboard or mouse. Open Controls at the top right for the keys."></canvas>
+<nav id="dock" aria-label="Camera, time and weather"></nav>
+<p id="help" popover>
   <kbd>Arrows</kbd> or <kbd>WASD</kbd> move &middot; <kbd>Z</kbd>, <kbd>Space</kbd> or <kbd>Enter</kbd> confirm &middot;
   <kbd>X</kbd>, <kbd>Esc</kbd> or <kbd>Backspace</kbd> go back &middot; hold <kbd>X</kbd> or <kbd>Shift</kbd> to run &middot;
   <kbd>Enter</kbd> or <kbd>Esc</kbd> open the menu while exploring &middot; <kbd>M</kbd> sound on/off<br>
-  <kbd>Mouse</kbd> click to walk, talk, read and choose &middot; click your character for the menu &middot; click beside a menu to go back
+  <kbd>Mouse</kbd> click to walk, talk, read and choose &middot; click your character for the menu &middot; click beside a menu to go back<br>
+  <kbd>Wheel</kbd>, <kbd>+</kbd> and <kbd>-</kbd> move the camera &middot; <kbd>0</kbd> puts it back
 </p>
 <input id="file" type="file" accept=".json,application/json" hidden aria-label="Load a Wildrune save file">
 <script src="data.js"></script>
@@ -39,6 +55,7 @@
 <script src="w3d-rooms.js"></script>
 <script src="w3d-shaders.js"></script>
 <script src="w3d.js"></script>
+<script src="dock.js"></script>
 <script src="game.js"></script>
 </body>
 </html>

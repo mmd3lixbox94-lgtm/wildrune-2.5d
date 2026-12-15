@@ -86,3 +86,7 @@ Every map and battle is drawn as a lit 3D place (WebGL2) on a canvas behind the 
 `W3D = { frame(canvas, info), hide(), screen(p), onPlane(x, y, axis, value), stand(canvas, x, feet, w, h), heightAt(map, x, z), stats(), failed, scale, frameTime }`. 1 unit = 1 tile, y up.
 Optional: without WebGL2 (`failed`) or with Settings > View on Classic, the game draws everything itself as before.
 Models come from the map letters (data.js), so a map edit shows up in both views.
+
+## Control dock (dock.js)
+
+`DOCK` holds the camera distance, the chosen time of day and the chosen sky, kept in the browser and not in the save. game.js calls `DOCK.step()` every game step and `DOCK.show()` every frame, and passes `air`, `bolt` and `zoom` to `W3D.frame`. A fixed time holds `S.time` still. The chosen sky is only a picture: `B.weather` alone changes battle rules.

@@ -7,20 +7,36 @@
 <style>
   body { margin: 0; background: #14141c; color: #c8c8d0; font: 14px/1.5 system-ui, sans-serif; text-align: center; }
   canvas { display: block; margin: 0 auto; background: #000; image-rendering: pixelated; cursor: pointer; }
-  #help { margin: 0; padding: 8px 12px; }
+  #dock, .list, #help { --glass: rgba(18,36,43,.84); --edge: #5f8a86; --bone: #f1ecdc; --mist: #9fb8b4; --gold: #ffd27a; font: 13px/1.4 "Trebuchet MS", "Segoe UI", sans-serif; color: var(--bone); }
+  #dock { position: fixed; top: 10px; right: 10px; display: flex; gap: 4px; z-index: 5; }
+  #dock-camera { display: flex; }
+  #dock button { display: flex; align-items: center; justify-content: center; gap: 8px; min-width: 30px; height: 30px; padding: 0 6px; border: 0; background: var(--glass); color: var(--mist); font: inherit; cursor: pointer; transition: color .15s, background-color .15s; }
+  #dock > button, #dock-camera { clip-path: polygon(6px 0, calc(100% - 6px) 0, 100% 6px, 100% calc(100% - 6px), calc(100% - 6px) 100%, 6px 100%, 0 calc(100% - 6px), 0 6px); }
+  #dock button:hover, #dock button[aria-pressed=true] { color: var(--gold); }
+  #dock button:focus-visible { outline: 2px solid var(--gold); outline-offset: -3px; }
+  #dock-reset { min-width: 46px !important; font-variant-numeric: tabular-nums; }
+  #dock svg { width: 18px; height: 18px; flex: none; }
+  #dock[data-show=none], #dock[data-show=sky] #dock-camera, #dock[data-show=help] > :not(#dock-help, #help) { display: none; }
+  .list, #help { position: fixed; inset: 46px 10px auto auto; margin: 0; padding: 8px; border: 0; background: var(--glass); text-align: left; clip-path: polygon(9px 0, calc(100% - 9px) 0, 100% 9px, 100% calc(100% - 9px), calc(100% - 9px) 100%, 9px 100%, 0 calc(100% - 9px), 0 9px); }
+  .list h2 { margin: 0 6px 4px; font: inherit; color: var(--mist); }
+  #dock .list button { width: 158px; justify-content: flex-start; background: none; color: var(--bone); height: 27px; }
+  #dock .list button:hover, #dock .list button[aria-pressed=true] { background: rgba(255,210,122,.16); color: var(--gold); }
+  #help { width: min(380px, calc(100vw - 40px)); padding: 14px 16px; line-height: 1.75; }
+  @media (prefers-reduced-motion: no-preference) { .list:popover-open, #help:popover-open { animation: open .14s ease-out; } @keyframes open { from { opacity: 0; transform: translateY(-5px); } } }
   body.deep #screen { background: none; }
   body.bars::before { content: ''; position: absolute; inset: 0 0 auto; height: var(--screen-h); z-index: -1; background: linear-gradient(#000 8.75%, transparent 0 91.25%, #000 0); } /* the story bars, beside the canvas too */
-  body.deep #help { background: rgba(16,18,28,.72); }
   kbd { color: #fff; font: inherit; font-weight: 600; }
 </style>
 </head>
 <body>
-<canvas id="screen" width="240" height="160" role="img" aria-label="Wildrune, a Runekin-catching adventure played with the keyboard or mouse. Controls are listed below."></canvas>
-<p id="help">
+<canvas id="screen" width="240" height="160" role="img" aria-label="Wildrune, a Runekin-catching adventure played with the keyboard or mouse. Open Controls at the top right for the keys."></canvas>
+<nav id="dock" aria-label="Camera, time and weather"></nav>
+<p id="help" popover>
   <kbd>Arrows</kbd> or <kbd>WASD</kbd> move &middot; <kbd>Z</kbd>, <kbd>Space</kbd> or <kbd>Enter</kbd> confirm &middot;
   <kbd>X</kbd>, <kbd>Esc</kbd> or <kbd>Backspace</kbd> go back &middot; hold <kbd>X</kbd> or <kbd>Shift</kbd> to run &middot;
   <kbd>Enter</kbd> or <kbd>Esc</kbd> open the menu while exploring &middot; <kbd>M</kbd> sound on/off<br>
-  <kbd>Mouse</kbd> click to walk, talk, read and choose &middot; click your character for the menu &middot; click beside a menu to go back
+  <kbd>Mouse</kbd> click to walk, talk, read and choose &middot; click your character for the menu &middot; click beside a menu to go back<br>
+  <kbd>Wheel</kbd>, <kbd>+</kbd> and <kbd>-</kbd> move the camera &middot; <kbd>0</kbd> puts it back
 </p>
 <input id="file" type="file" accept=".json,application/json" hidden aria-label="Load a Wildrune save file">
 <script>
@@ -2799,6 +2815,8 @@ const roar = () => play([
   ['noise', [1500, 2800, 1200], 2.2, .9, .15, null, 61],
   ['sine', [42, 58, 30], 3.4, 1],
 ]);
+// A long roll, now near, now far
+const thunder = () => { const d = Math.random(); play([['noise', [420 - d * 200, 160, 220, 90], 2.6 + d, 2.2 - d, 0, null, 9], ['noise', [1800, 500, 200], .5, 1.1 * (1 - d), 0], ['sine', [62, 40, 52, 30], 2.8 + d, .8]]); };
 const fire = () => play([
   ['noise', [300, 1600, 900, 350], 2.4, 2.4, 0, null, 13],
   ['noise', [2500, 5200, 3000], 2, .8, .1, null, 29],
@@ -3976,7 +3994,9 @@ const COMMON = `
 uniform mat4 uVP, uSunVP;
 uniform vec3 uEye, uFwd, uSun, uSunC, uSkyC, uGroundC, uFogC, uFogSun, uTint;
 uniform vec4 uFog;            // density, height falloff, start, strength of cloud shadows
-uniform float uTime, uNight, uDim, uExposure, uWind;
+uniform float uTime, uNight, uDim, uExposure, uWind, uGust; // uGust: a clock that runs faster in strong wind
+uniform vec2 uWet;            // how wet and how snowed-on the ground is
+uniform sampler2D uTrail; uniform vec4 uTrailAt; // how everyone walking by has pushed the grass: x, z, down; middle x, z, 1 / size, reach
 uniform highp sampler2DShadow uShadow;
 uniform sampler2D uNoise;
 uniform vec4 uLights[12]; uniform vec3 uLightC[12]; uniform int uLightN;
@@ -3987,9 +4007,9 @@ const float PI = 3.14159265;
 float ign(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(.06711056, .00583715)))); }
 vec4 noise(vec2 p) { return textureLod(uNoise, p, 0.); }
 vec3 windAt(vec2 p) { // how far a blade tip leans, in world units per unit of sway
-  float gust = noise(p * .011 - vec2(uTime * .022, uTime * .009)).r;
+  float gust = noise(p * .011 - vec2(uGust * .022, uGust * .009)).r;
   gust = smoothstep(.32, .72, gust);
-  float flutter = sin(uTime * 2.6 + p.x * 1.9 + p.y * 1.3) * .35 + sin(uTime * 4.3 + p.x * 3.1 - p.y * 2.2) * .16;
+  float flutter = sin(uGust * 2.6 + p.x * 1.9 + p.y * 1.3) * .35 + sin(uGust * 4.3 + p.x * 3.1 - p.y * 2.2) * .16;
   return vec3(1., -.12, .35) * (gust * 1.5 + flutter * (.35 + gust)) * uWind;
 }`;
 const LIGHT = `
@@ -4022,6 +4042,12 @@ vec3 lit(vec3 albedo, vec3 n, vec3 p, float sun, float ao, float thin) {
     l += uLightC[i] * k * k * (.35 + .65 * max(dot(n, d / max(r, .01)), 0.));
   }
   return albedo * l;
+}
+vec3 snowed(vec3 c, vec3 n, vec3 p, float k) { return uWet.y > 0. ? mix(c, vec3(.78, .83, .92), smoothstep(.75, .35, noise(p.xz * .21).r + noise(p.xz * .9).b * .25 + (1. - uWet.y) * .9 - n.y * .25) * smoothstep(.25, .7, n.y) * k) : c; }
+vec3 lampShine(vec3 n, vec3 p, float k) { // lamps mirrored in wet stone and puddles
+  vec3 o = vec3(0), v = normalize(uEye - p);
+  for (int i = 0; i < uLightN; i++) { vec3 d = uLights[i].xyz - p; float r = length(d), f = max(0., 1. - r / (uLights[i].w * 1.5)); o += uLightC[i] * f * f * pow(max(dot(n, normalize(d / max(r, .01) + v)), 0.), 70.); }
+  return o * k;
 }
 vec3 fogged(vec3 c, vec3 p) {
   vec3 d = p - uEye; float far = max(0., length(d) - uFog.z);
@@ -4135,6 +4161,7 @@ void main() {
   else if (vMat == 20) { c *= mix(.9, 1.02, smoothstep(.46, .5, abs(fract(vUv.x * 2.2) - .5) * 2.)) * (.9 + texture(uNoise, p.xy * .3 + p.z * .2).r * .2); ao = mix(.72, 1., smoothstep(0., .8, p.y)); }
   else if (vMat == 21) { glow = mix(vec3(2.1, .34, .04), vec3(3.6, 2., .62), smoothstep(.25, 1., flame * (1.35 - vUv.y * .8))); c = vec3(0); }
   if (vMat == 0) thin = .25;
+  if (vMat != 8 && vMat != 17 && vMat != 21) { c = snowed(c, vMat == 7 ? normalize(n + vec3(0, .35, 0)) : n, p, .92); c *= 1. - .22 * uWet.x * (vMat == 7 ? .5 : 1.); if (uWet.x > .05 && n.y > .3 && (vMat == 1 || vMat == 4 || vMat == 2)) shine = max(shine, uWet.x * .5); }
   float sun = shade(p, n, 10, .0021) * clouds(p);
   vec3 o = lit(c, n, p, sun, ao, thin) + glow;
   if (shine > 0.) { vec3 h = normalize(uSun + normalize(uEye - p)); o += uSunC * sun * pow(max(dot(n, h), 0.), 60.) * shine; }
@@ -4165,9 +4192,18 @@ void main() {
   float worn = smoothstep(.36, .62, g.r + (b.r - .5) * .5 + (d.b - .5) * .25), bare = smoothstep(.35, .6, g.b + (b.r - .5) * .4);
   vec3 c = mix(mix(grass, dirt, worn), rock, bare);
   float wet = smoothstep(.12, .5, g.g); c = mix(c, uDirtC * vec3(.5, .52, .46) * (.5 + crumb * .5), wet * .9);
-  n = bump(n, p, mix(crumb * .003 + a.r * .16 + b.r * .05, h, max(worn, bare)), 1.1);
+  float pool = uWet.x * smoothstep(.56 - uWet.x * .1, .6, a.r * .75 + b.r * .25) * max(worn, bare) * (1. - wet); // puddles gather on bare ground
+  c = mix(c * (1. - .34 * uWet.x), c * vec3(.28, .32, .36), pool);
+  n = normalize(mix(bump(n, p, mix(crumb * .003 + a.r * .16 + b.r * .05, h, max(worn, bare)), 1.1), vec3(0, 1, 0), pool * .96));
+  if (pool > .01) n = normalize(n + vec3(sin(p.x * 9. + uTime * 3.) + sin(p.z * 13. - uTime * 2.2), 0., cos(p.z * 10. + uTime * 2.7)) * .006 * pool);
+  c = snowed(c, vec3(0, 1, 0), p, (1. - pool) * mix(1., .72, worn));
   float foot = feet(p), sun = shade(p, n, 14, .0023) * clouds(p);
-  outC = vec4(fogged(lit(c, n, p, sun * mix(foot, 1., .35), foot * mix(.72, 1., max(worn, bare)), 0.), p), 1);
+  vec3 o = lit(c, n, p, sun * mix(foot, 1., .35), foot * mix(.72, 1., max(worn, bare)), 0.);
+  if (uWet.x > .02) {
+    vec3 v = normalize(uEye - p), m = reflect(-v, n); float fres = .05 + .8 * pow(1. - max(dot(n, v), 0.), 4.);
+    o += (mix(uFogC, uSkyC, clamp(m.y, 0., 1.)) * fres * foot + uSunC * sun * pow(max(dot(n, normalize(uSun + v)), 0.), 180.) * 1.6) * (pool + .1 * uWet.x) + lampShine(n, p, pool * 2.2 + .1 * uWet.x);
+  }
+  outC = vec4(fogged(o, p), 1);
 }`,
   },
   grass: {
@@ -4180,9 +4216,9 @@ void main() {
   float w = iLook.w * (1. - t * t * .75) * (1. + max(0., far - 10.) * .045);
   vec3 across = vec3(c, 0, s), front = vec3(-s, 0, c);
   vec3 p = iPos.xyz; float h = iPos.w, b = t * t;
-  vec2 push = vec2(0);
-  for (int i = 0; i < uBlobN; i++) { vec2 d = p.xz - uBlobs[i].xy; float r = uBlobs[i].z * .95, k = max(0., 1. - length(d) / r); push += normalize(d + .001) * k; h *= 1. - .45 * k; }
-  vec3 bend = front * iLook.y * h + windAt(p.xz) * h * .3 + vec3(push.x, 0, push.y) * .28;
+  vec4 trail = textureLod(uTrail, (p.xz) * uTrailAt.z, 0.) * smoothstep(uTrailAt.w, uTrailAt.w - 1.5, max(abs(p.x - uTrailAt.x), abs(p.z - uTrailAt.y)));
+  float down = clamp(trail.z, 0., 1.); h *= 1. - .42 * down;
+  vec3 bend = front * iLook.y * h + windAt(p.xz) * h * .3 * (1. - .6 * down) + vec3(trail.x, 0, trail.y) * (.1 + h * .85);
   p += vec3(0, h * t, 0) + bend * b - vec3(0, dot(bend, bend) * .35 * b / max(h, .05), 0) + across * side * w;
   vNrm = normalize(front * (.45 - iLook.y * .2) + across * side * .35 + vec3(0, .95, 0));
   vPos = p; vTint = vec3(t, iLook.z, smoothstep(.34, .6, iPos.w));
@@ -4197,11 +4233,11 @@ void main() {
   vec3 c = mix(uGrassA, uGrassB, clamp(hue * .7 + (patch_ - .4) * 1.5, 0., 1.));
   c = mix(c, uGrassDry, smoothstep(.72, 1., hue) * .6 * t + smoothstep(.55, .7, patch_) * .18);
   c = mix(c, c * vec3(.66, .92, .8), vTint.z * .55);
-  c *= .42 + 1.02 * t;
+  c *= .42 + 1.02 * t; c *= 1. - .2 * uWet.x; c = mix(c, vec3(.72, .78, .88), uWet.y * smoothstep(.25, .95, t) * .85);
   vec3 n = normalize(gl_FrontFacing ? vNrm : vNrm * vec3(-.4, 1, -.4));
   float foot = feet(vPos), sun = shade(vPos, vec3(0, 1, 0), 5, .0021) * clouds(vPos), ao = mix(.34, 1., t) * foot;
   vec3 o = lit(c, n, vPos, sun * mix(.45, 1., t) * mix(foot, 1., .3), ao, .85 * t);
-  o += uSunC * sun * pow(max(dot(n, normalize(uSun + normalize(uEye - vPos))), 0.), 22.) * .05 * t;
+  o += uSunC * sun * pow(max(dot(n, normalize(uSun + normalize(uEye - vPos))), 0.), 22.) * (.05 + .12 * uWet.x) * t;
   outC = vec4(fogged(o, vPos), 1);
 }`,
   },
@@ -4303,13 +4339,14 @@ Object.assign(programs, {
   // ambient occlusion from the depth picture; green keeps the distance for the blur
   ao: { vs: FULL, fs: POST + `
 void main() {
-  float z = texture(uA, vUv).r; if (z >= 1.) { outC = vec4(1, 999, 0, 1); return; }
-  vec3 p = worldAt(vUv, z), px = worldAt(vUv + vec2(uPx.x, 0), texture(uA, vUv + vec2(uPx.x, 0)).r) - p, mx = p - worldAt(vUv - vec2(uPx.x, 0), texture(uA, vUv - vec2(uPx.x, 0)).r);
-  vec3 py = worldAt(vUv + vec2(0, uPx.y), texture(uA, vUv + vec2(0, uPx.y)).r) - p, my = p - worldAt(vUv - vec2(0, uPx.y), texture(uA, vUv - vec2(0, uPx.y)).r);
+  vec2 o = vUv + uPx * .25; // the middle of a depth pixel: between two, rounding draws lines across the picture
+  float z = texture(uA, o).r; if (z >= 1.) { outC = vec4(1, 999, 0, 1); return; }
+  vec3 p = worldAt(o, z), px = worldAt(o + vec2(uPx.x, 0), texture(uA, o + vec2(uPx.x, 0)).r) - p, mx = p - worldAt(o - vec2(uPx.x, 0), texture(uA, o - vec2(uPx.x, 0)).r);
+  vec3 py = worldAt(o + vec2(0, uPx.y), texture(uA, o + vec2(0, uPx.y)).r) - p, my = p - worldAt(o - vec2(0, uPx.y), texture(uA, o - vec2(0, uPx.y)).r);
   vec3 n = normalize(cross(dot(px, px) < dot(mx, mx) ? px : mx, dot(py, py) < dot(my, my) ? py : my));
   float far = dot(p - uEye, uFwd), size = .75, turn = ign(gl_FragCoord.xy) * 6.2832, sum = 0.; vec2 r = vec2(uPx.x / uPx.y, 1.) * min(.12, size / far);
   for (int i = 0; i < 12; i++) {
-    float k = (float(i) + .6) / 12., a = float(i) * 2.39996 + turn; vec2 uv = vUv + vec2(cos(a), sin(a)) * r * k;
+    float k = (float(i) + .6) / 12., a = float(i) * 2.39996 + turn; vec2 uv = o + vec2(cos(a), sin(a)) * r * k;
     vec3 d = worldAt(uv, texture(uA, uv).r) - p; float l = dot(d, d);
     sum += max(0., dot(d, n) - .03) / (l + .04) * smoothstep(size * size * 1.4, 0., l);
   }
@@ -4334,7 +4371,7 @@ void main() {
   grow: { vs: FULL, fs: POST + `void main() { vec3 c = texture(uA, vUv).rgb * 4.; for (int i = 0; i < 4; i++) { vec2 o = (vec2(i & 1, i >> 1) * 2. - 1.) * uPx; c += texture(uA, vUv + o).rgb + texture(uA, vUv + vec2(o.x, 0) * (i < 2 ? 1. : 0.) + vec2(0, o.y) * (i < 2 ? 0. : 1.)).rgb; } outC = vec4(c / 12. + texture(uB, vUv).rgb, 1); }` },
   final: { vs: FULL, fs: POST + `
 uniform vec4 uFocus; // sharp from, sharp to, how fast it blurs, largest blur in pixels
-uniform vec4 uFade, uFlash; uniform vec3 uRain; uniform vec4 uView; // rain, storm, sun heat; game rectangle for the vignette
+uniform vec4 uFade, uFlash; uniform vec3 uRain; uniform vec4 uView; // rain, snow, wind; game rectangle for the vignette
 float blurAt(float far) { return clamp(max((uFocus.x - far) / (uFocus.x * .55), (far - uFocus.y) * uFocus.z), 0., 1.); }
 float distAt(vec2 uv) { float z = texture(uB, uv).r; return z >= 1. ? 90. : dot(worldAt(uv, z) - uEye, uFwd); }
 void main() {
@@ -4346,8 +4383,13 @@ void main() {
     sum += texture(uA, uv).rgb * k; w += k;
   }
   c = sum / w * uExposure + texture(uC, vUv).rgb * .075;
-  if (uRain.x > 0.) {
-    for (int i = 0; i < 3; i++) { float k = float(i); vec2 q = vUv * vec2(uPx.y / uPx.x, 1.) * (9. + k * 7.); q.x += q.y * .16; float lane = floor(q.x * 5.), drop = fract(q.y * .5 + uTime * (3.2 + k * .7) + fract(sin(lane * 91.7 + k) * 437.5) * 9.), in_ = step(.82 - uRain.x * .2, fract(sin(lane * 12.9 + k * 7.) * 4375.)); c += vec3(.55, .65, .8) * .16 * in_ * smoothstep(.0, .22, drop) * smoothstep(.3, .22, drop) * smoothstep(.5, .1, abs(fract(q.x * 5.) - .5)); }
+  if (uRain.y > .02) for (int i = 0; i < 4; i++) { // snow: four sheets of flakes, the near ones larger and faster
+    float k = float(i), s = 26. - k * 6.; vec2 q = vUv * vec2(uPx.y / uPx.x, 1.) * s + vec2(-uTime * uRain.z * (.5 + k * .3), uTime * (1.5 + k * .5)); q.x += sin(q.y * .7 + uTime * .6 + k) * .35;
+    vec2 cell = floor(q), r = fract(sin(vec2(dot(cell, vec2(12.9, 78.2)), dot(cell, vec2(39.3, 11.1))) + k) * 4375.5); float d = length(fract(q) - .25 - r * .5);
+    c = mix(c, vec3(.93, .96, 1.) * (.35 + .65 * dot(c, vec3(.4)) + .25), step(1. - uRain.y * .5, fract(r.x * 7. + r.y * 3.)) * smoothstep(.1 + k * .012, .03, d) * (.5 + k * .12));
+  }
+  if (uRain.x > .01) {
+    for (int i = 0; i < 3; i++) { float k = float(i); vec2 q = vUv * vec2(uPx.y / uPx.x, 1.) * (9. + k * 7.); q.x += q.y * (.05 + .1 * uRain.z); float lane = floor(q.x * 5.), drop = fract(q.y * .5 + uTime * (3.2 + k * .7) + fract(sin(lane * 91.7 + k) * 437.5) * 9.), in_ = step(1. - min(uRain.x * .4, .42), fract(sin(lane * 12.9 + k * 7.) * 4375.)); c += vec3(.55, .65, .8) * .16 * in_ * smoothstep(.0, .22, drop) * smoothstep(.3, .22, drop) * smoothstep(.5, .1, abs(fract(q.x * 5.) - .5)); }
   }
   c = (c * (2.51 * c + .03)) / (c * (2.43 * c + .59) + .14);
   c = pow(clamp(c, 0., 1.), vec3(1. / 2.2));
@@ -4402,16 +4444,16 @@ const placeOf = theme => PLACES[theme] ?? (MAPS[theme]?.rows.some(r => r.include
 
 // Sun, sky and air for an hour of the day
 function daylight(hour, night, dusk, battle) {
-  const t = clamp01((hour - 6) / 12), gold = Math.max(dusk, smooth(8.5, 6, hour) * (1 - night)), day = 1 - night;
-  const sun = battle ? unit([-.6, .38 - .1 * gold, -.7]) : unit([-.74 + t * 1.25, .64 - Math.abs(t - .5) * .36 - .1 * gold, .34]);
-  const warm = mixA([3.35, 2.86, 2.12], [3.5, 1.9, .95], gold), moon = [.2, .29, .5];
+  const t = clamp01((hour - 6) / 12), noon = 1 - Math.abs(t - .5) * 2, gold = Math.max(dusk, smooth(8.5, 6, hour) * (1 - night)), day = 1 - night;
+  const sun = battle ? unit([-.6, .38 - .1 * gold, -.7]) : unit([-.8 + t * 1.45, .5 + .34 * noon - .1 * gold, .34]);
+  const warm = mixA(mixA([3.4, 2.75, 1.9], [3.3, 3, 2.45], noon), t < .5 ? [3.4, 2, 1.2] : [3.5, 1.75, .8], gold), moon = [.2, .29, .5];
   return {
     night, gold, sun: night > .5 ? unit([-.45, .75, battle ? -.4 : .35]) : sun, sunC: warm.map((v, i) => v * day * day + moon[i] * night),
-    skyC: mixA(mixA([.56, .72, .98], [.62, .56, .72], gold), [.055, .085, .19], night), groundC: mixA([.25, .25, .15], [.03, .04, .07], night),
-    fogC: mixA(mixA([.56, .7, .86], [.82, .56, .46], gold), [.022, .038, .085], night), fogSun: mixA(mixA([1.15, .93, .62], [1.5, .72, .32], gold), [.05, .08, .16], night),
+    skyC: mixA(mixA([.56, .72, .98], t < .5 ? [.56, .58, .82] : [.64, .52, .7], gold), [.055, .085, .19], night), groundC: mixA([.25, .25, .15], [.03, .04, .07], night),
+    fogC: mixA(mixA([.56, .7, .86], t < .5 ? [.78, .62, .62] : [.84, .5, .38], gold), [.022, .038, .085], night), fogSun: mixA(mixA([1.15, .93, .62], [1.5, .72, .32], gold), [.05, .08, .16], night),
     zenith: mixA(mixA([.07, .2, .56], [.13, .16, .42], gold), [.004, .009, .032], night), horizon: mixA(mixA([.5, .69, .93], [.98, .58, .4], gold), [.024, .042, .095], night),
     cloudC: mixA(mixA([1.02, .98, .98], [1.15, .72, .58], gold), [.05, .07, .13], night),
-    spriteSun: mixA(mixA([.5, .45, .37], [.56, .37, .2], gold), [.05, .07, .13], night), spriteSky: mixA(mixA([.5, .52, .57], [.46, .42, .48], gold), [.2, .25, .42], night),
+    spriteSun: mixA(mixA([.5, .45, .37], [.58, .36, .2], gold), [.05, .07, .13], night), spriteSky: mixA(mixA([.5, .52, .57], [.46, .42, .48], gold), [.2, .25, .42], night),
   };
 }
 
@@ -4727,18 +4769,20 @@ function arenaLevel(theme) {
 }
 
 // ---- one frame ----
+const CALM = { sun: 1, grey: 0, pale: 1, cloud: .5, rain: 0, snow: 0, wind: 1, fog: 1 }; // fair weather; game.js sends its own numbers
 const gameBox = canvas => { const r = canvas.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height, W: innerWidth, H: innerHeight }; };
 let cam = null; // the camera of the last frame, for clicks and speech bubbles
-function camera(canvas, info) {
-  const b = gameBox(canvas), battle = info.kind === 'battle', fov = battle ? ARENA.fov : 33 * Math.PI / 180, pitch = battle ? ARENA.pitch : 33.5 * Math.PI / 180;
+function camera(canvas, info) { // info.zoom: how far away the camera stands, 1 is normal
+  const zoom = info.zoom ?? 1;
+  const b = gameBox(canvas), battle = info.kind === 'battle', fov = battle ? ARENA.fov : 33 * Math.PI / 180, pitch = battle ? ARENA.pitch : (33.5 + (zoom < 1 ? (zoom - 1) * 14 : (zoom - 1) * 7)) * Math.PI / 180; // close up it looks more along the ground
   let eye;
   if (battle) { const sway = info.calm ? 0 : info.time; eye = [ARENA.eye[0] + Math.sin(sway * .21) * .035 + (info.shake ?? 0) * .02 * Math.sin(sway * 90), ARENA.eye[1] + Math.sin(sway * .33) * .02, ARENA.eye[2]]; }
-  else { const far = 14.6, [x, z] = info.target; eye = [x, Math.sin(pitch) * far + .5, z + Math.cos(pitch) * far]; }
+  else { const far = 14.6 * zoom, [x, z] = info.target; eye = [x, Math.sin(pitch) * far + .5, z + Math.cos(pitch) * far]; }
   const fwd = [0, -Math.sin(pitch), -Math.cos(pitch)], view = lookAt(eye, fwd), lens = mul(perspective(fov, W / H, .5, 160), view);
   // the game's rectangle keeps the framing; whatever else the window has shows more of the world around it
   const sx = b.w / b.W, sy = b.h / b.H, ox = (b.x + b.w / 2) / b.W * 2 - 1, oy = 1 - (b.y + b.h / 2) / b.H * 2;
   const vp = mul(new Float32Array([sx, 0, 0, 0, 0, sy, 0, 0, 0, 0, 1, 0, ox, oy, 0, 1]), lens);
-  return cam = { eye, fwd, lens, vp, inv: invert(vp), lensBack: invert(lens), box: b, fov, pitch };
+  return cam = { eye, fwd, lens, vp, inv: invert(vp), lensBack: invert(lens), box: b, fov, pitch, zoom };
 }
 // Game coordinates (240x160) to a ray, and back
 function ray(x, y) { const p = apply(cam.lensBack, [x / W * 2 - 1, 1 - y / H * 2, 1]); return unit(p.slice(0, 3).map((v, i) => v - cam.eye[i])); }
@@ -4763,29 +4807,68 @@ function pass(name, target, values) {
   use(name, values); gl.drawArrays(gl.TRIANGLES, 0, 3);
 }
 
-// info: { kind: 'world' | 'battle', theme, target [x, z], hour, night, dusk, time, sprites, hole, fade, fadeColor, flash, dim, shake, weather, quality 1 or 2 }
+// Grass remembers who walked through it: a field of springs around the player, pushed away and along by every passer-by and swinging back by itself.
+const FIELD = 64, CELL = .25, field = { v: new Float32Array(FIELD * FIELD * 4), speed: new Float32Array(FIELD * FIELD * 2), last: new WeakMap(), t: 0, level: null, tex: null };
+function trample(level, info, mid) {
+  const { v, speed } = field, dt = Math.min(.05, Math.max(0, info.time - field.t)); field.t = info.time;
+  if (field.level !== level) { field.level = level; v.fill(0); speed.fill(0); }
+  if (dt > 0) {
+    for (let i = 0; i < FIELD * FIELD; i++) { // a damped spring: back upright in about a second, with a small swing
+      const a = i * 4, b = i * 2; if (!v[a + 2] && !v[a] && !v[a + 1] && !speed[b]) continue;
+      for (const k of [0, 1]) { speed[b + k] += (-18 * v[a + k] - 4.6 * speed[b + k]) * dt; v[a + k] += speed[b + k] * dt; }
+      v[a + 2] *= Math.exp(-1.5 * dt); if (v[a + 2] < .004) v[a + 2] = 0;
+      if (Math.abs(v[a]) + Math.abs(v[a + 1]) + Math.abs(speed[b]) + Math.abs(speed[b + 1]) < .004) { v[a] = v[a + 1] = speed[b] = speed[b + 1] = 0; }
+    }
+    for (const p of info.sprites) {
+      if (p.shadow === 0 || Math.abs(p.x - mid[0]) > 7.5 || Math.abs(p.z - mid[1]) > 7.5) continue;
+      const key = p.who ?? p.canvas, was = field.last.get(key) ?? [p.x, p.z], mx = p.x - was[0], mz = p.z - was[1], go = Math.min(1, Math.hypot(mx, mz) / dt / 3), l = Math.hypot(mx, mz) || 1; field.last.set(key, [p.x, p.z]);
+      const r = Math.min(1.5, p.w * (p.foot ?? .42) * 1.25 + .12), up = Math.max(0, 1 - (p.lift ?? 0) * 2), n = Math.ceil(r / CELL) + 1, ci = Math.floor(p.x / CELL), cj = Math.floor(p.z / CELL);
+      for (let j = -n; j <= n; j++) for (let i = -n; i <= n; i++) {
+        const dx = (ci + i + .5) * CELL - p.x, dz = (cj + j + .5) * CELL - p.z, d = Math.hypot(dx, dz), k = Math.max(0, 1 - d / r) * up; if (k <= 0) continue;
+        const at = (cj + j & FIELD - 1) * FIELD + (ci + i & FIELD - 1), a = at * 4, b = at * 2, s = Math.min(1, k * 1.8), tx = (dx / (d + .05) * (1 - .45 * go) + mx / l * go * .95) * s, tz = (dz / (d + .05) * (1 - .45 * go) + mz / l * go * .95) * s;
+        if (Math.hypot(tx, tz) < Math.hypot(v[a], v[a + 1]) * .6) continue;
+        const e = 1 - Math.exp(-16 * dt); v[a] += (tx - v[a]) * e; v[a + 1] += (tz - v[a + 1]) * e; speed[b] = speed[b + 1] = 0; v[a + 2] = Math.max(v[a + 2], k);
+      }
+    }
+  }
+  if (!field.tex) field.tex = texture(FIELD, FIELD, [gl.RGBA16F, gl.RGBA, gl.FLOAT], v, { wrap: gl.REPEAT });
+  else { gl.bindTexture(gl.TEXTURE_2D, field.tex); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, FIELD, FIELD, gl.RGBA, gl.FLOAT, v); }
+}
+
+const air = { gust: 0, t: 0, wet: 0, snow: 0 }; // what the weather has done so far
+// info: { kind: 'world' | 'battle', theme, target [x, z], hour, night, dusk, time, sprites, hole, fade, fadeColor, flash, dim, shake, air (the weather in numbers), bolt (lightning, 0 to 1), zoom, quality 1 or 2 }
 // sprite: { canvas, corners | x, z, w, h, lift, ground, white, fire, mirror, shadow, live }
 function render(canvas, info) {
   if (!gl) start(canvas);
   const level = info.kind === 'battle' ? levelFor('arena ' + (placeOf(info.theme) === MEADOW ? '' : info.theme), () => arenaLevel(info.theme)) : levelFor(info.theme, () => mapLevel(info.theme));
   const inside = level.look.inside;
-  if (level.room) { const { w, h } = level.room, [x, z] = info.target, into = (v, a, b) => a > b ? (a + b) / 2 : Math.min(b, Math.max(a, v)); info = { ...info, target: [into(x, 5, w - 5), into(z, 4.2, h - 3.8)] }; } // a small room is shown whole
-  if (inside) info = { ...info, weather: null, night: inside === 'cave' ? 1 : info.night };
+  if (level.room) { const { w, h } = level.room, [x, z] = info.target, into = (v, a, b) => a > b ? (a + b) / 2 : Math.min(b, Math.max(a, v)); const k = info.zoom ?? 1; info = { ...info, target: [into(x, 5 * k, w - 5 * k), into(z, 2 + 2.2 * k, h - 3.8 * k)] }; } // a small room is shown whole
+  if (inside) info = { ...info, air: null, bolt: 0, night: inside === 'cave' ? 1 : info.night };
+  const sky = { ...CALM, ...info.air }, zoom = info.kind === 'battle' ? 1 : info.zoom ?? 1, wide = Math.max(1, zoom), dt = Math.min(.1, Math.max(0, info.time - air.t));
+  air.t = info.time; air.gust += info.calm ? 0 : dt * (.55 + .45 * sky.wind);
+  const settle = (now, to, up, down) => now + (to - now) * (1 - Math.exp(-dt * (to > now ? up : down)));
+  if (!inside) { air.wet = settle(air.wet, Math.min(1, sky.rain * 1.4), .35, .12); air.snow = settle(air.snow, sky.snow, .16, .2); }
+  const wet = inside === 'cave' ? [level.look.hot ? 0 : .55, 0] : inside ? [0, 0] : [air.wet, air.snow];
   out.style.display = 'block';
   pace();
   const ratio = Math.min(devicePixelRatio, 2), full = Math.min(1, (info.quality > 1 ? 2560 : 1600) / (innerWidth * ratio)), px = Math.max(320, Math.round(innerWidth * ratio * full * scale)), py = Math.max(200, Math.round(innerHeight * ratio * full * scale));
   if (out.width !== px || out.height !== py) { out.width = px; out.height = py; }
   resize(px, py);
-  const c = camera(canvas, info), open = daylight(info.hour, info.night, info.dusk, info.kind === 'battle'), look = level.look, light = inside ? shelter(open, look, info.kind === 'battle') : open, battle = info.kind === 'battle', weather = info.weather;
-  if (weather === 'rain' || weather === 'storm') { const k = weather === 'storm' ? .34 : .52; light.sunC = light.sunC.map(v => v * k * .5); for (const n of ['skyC', 'fogC', 'zenith', 'horizon', 'cloudC', 'fogSun']) light[n] = mixA(light[n], [.3, .35, .42].map(v => v * (1 - info.night * .85)), .62).map(v => v * (k + .3)); light.spriteSun = light.spriteSun.map(v => v * .35); }
-  if (weather === 'sun') { light.sunC = light.sunC.map((v, i) => v * [1.22, 1.14, 1][i]); light.fogSun = light.fogSun.map(v => v * 1.35); }
+  const c = camera(canvas, info), open = daylight(info.hour, info.night, info.dusk, info.kind === 'battle'), look = level.look, light = inside ? shelter(open, look, info.kind === 'battle') : open, battle = info.kind === 'battle';
+  if (!inside) { // clouds take the sun and grey the sky; lightning lights it up for a moment
+    const { grey } = sky, dull = [.5, .57, .66].map(v => v * sky.pale * (1 - info.night * .88)), flash = info.bolt ?? 0;
+    light.sunC = light.sunC.map(v => v * sky.sun);
+    for (const n of ['skyC', 'fogC', 'zenith', 'horizon', 'cloudC', 'fogSun']) light[n] = mixA(light[n], dull, grey * .85).map((v, i) => v * (n === 'fogSun' && sky.sun > 1 ? 1.3 : 1) + [.75, .85, 1.1][i] * flash * (n === 'skyC' ? 1.1 : .5));
+    light.spriteSun = light.spriteSun.map((v, i) => v * Math.min(1.1, .3 + sky.sun * .7) + [.5, .55, .7][i] * flash); light.spriteSky = light.spriteSky.map(v => v * (1 - grey * .16));
+    light.sunC = light.sunC.map((v, i) => v + [1.6, 1.9, 2.6][i] * flash);
+  }
 
   // the sun's own camera, moved in whole shadow pixels so shadows do not crawl
-  const reach = battle ? 17 : 19, mid = battle ? [1, 0, -4] : [info.target[0], 0, info.target[1] - 3.5], s = light.sun, side = unit([s[2], 0, -s[0]]), up = [s[1] * side[2] - s[2] * side[1], s[2] * side[0] - s[0] * side[2], s[0] * side[1] - s[1] * side[0]];
+  const reach = battle ? 17 : 19 * Math.max(.72, zoom), mid = battle ? [1, 0, -4] : [info.target[0], 0, info.target[1] - 3.5], s = light.sun, side = unit([s[2], 0, -s[0]]), up = [s[1] * side[2] - s[2] * side[1], s[2] * side[0] - s[0] * side[2], s[0] * side[1] - s[1] * side[0]];
   const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], step = reach * 2 / shadowSize, sxm = Math.round(dot(mid, side) / step) * step, sym = Math.round(dot(mid, up) / step) * step, szm = dot(mid, s), D = 34;
   const sunVP = new Float32Array([side[0] / reach, up[0] / reach, -s[0] / D, 0, side[1] / reach, up[1] / reach, -s[1] / D, 0, side[2] / reach, up[2] / reach, -s[2] / D, 0, -sxm / reach, -sym / reach, szm / D, 1]);
 
-  const lamps = level.lamps.map(l => ({ l, d: Math.hypot(l[0] - c.eye[0], l[2] - c.eye[2] + 12) })).filter(o => o.d < 22 && (o.l[5] || info.night > .02)).sort((a, b) => a.d - b.d).slice(0, 10);
+  const lamps = level.lamps.map(l => ({ l, d: Math.hypot(l[0] - c.eye[0], l[2] - c.eye[2] + (battle ? 12 : 12 * zoom)) })).filter(o => o.d < 22 * wide && (o.l[5] || info.night > .02)).sort((a, b) => a.d - b.d).slice(0, 10);
   const lights = new Float32Array(48), lightC = new Float32Array(36); let lightN = 0;
   const addLight = (x, y, z, r, color, k = 1) => { if (lightN < 12) { lights.set([x, y, z, r], lightN * 4); lightC.set(color.map(v => v * k), lightN++ * 3); } }, flicker = l => l[5] === 'fire' && !info.calm ? .9 + .1 * Math.sin(info.time * 8 + l[0] * 5) * Math.sin(info.time * 13 + l[2]) : 1;
   if (inside === 'cave' && info.hole) addLight(info.hole[0], 1.9, info.hole[1] + 1.5, 8, look.hot ? [1.7, 1.1, .7] : [1.75, 1.35, .9]); // the lantern you carry
@@ -4797,12 +4880,13 @@ function render(canvas, info) {
   if (info.hole && inside !== 'cave') { const q = apply(c.vp, [info.hole[0], .75, info.hole[1]]), r = apply(c.vp, [info.hole[0] + 2.1, .75, info.hole[1]]); hole = [(q[0] + 1) / 2 * px, (q[1] + 1) / 2 * py, Math.abs(r[0] - q[0]) / 2 * px, q[3]]; }
   const V = {
     uVP: c.vp, uSunVP: sunVP, uEye: c.eye, uFwd: c.fwd, uSun: light.sun, uSunC: light.sunC, uSkyC: light.skyC, uGroundC: light.groundC, uFogC: light.fogC, uFogSun: light.fogSun, uTint: look.tint,
-    uFog: [look.fog[0] * (weather ? 1.5 : 1) * (battle ? .95 : 1), look.fog[1], battle ? 9 : 13, inside ? 0 : weather ? .3 : .8], uWind: inside ? .1 : 1, uTime: info.calm ? 0 : info.time, uNight: info.night, uDim: 1 - (info.dim ?? 0), uExposure: .74, uShadow: shadow.tex, uNoise: textures.noise,
+    uFog: [look.fog[0] * sky.fog * (battle ? .95 : 1 / wide), look.fog[1], (battle ? 9 : 13 * zoom) / (1 + Math.max(0, sky.fog - 2) * .14), inside ? 0 : .8 * (1 - sky.grey)], uWind: inside ? .1 : sky.wind, uGust: air.gust, uWet: wet, uTrail: null, uTrailAt: [0, 0, 1 / (FIELD * CELL), 7.8], uTime: info.calm ? 0 : info.time, uNight: info.night, uDim: 1 - (info.dim ?? 0), uExposure: .74, uShadow: shadow.tex, uNoise: textures.noise,
     uLights: lights, uLightC: lightC, uLightN: lightN, uBlobs: blobs, uBlobN: people.length, uHole: hole, uHoleIn: inside === 'room' && info.hole ? [.9, info.hole[1] + .1] : [0, 0], uLeaves: textures.leaves, uLabels: textures.labels ??= texture(0, 0, [gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE], NATURE.labelMap(), { mips: true }), uMoss: look.moss,
     uGround: level.ground, uArea: level.area, uGrassA: lin(look.grassA), uGrassB: lin(look.grassB), uGrassDry: lin(look.dry), uDirtC: lin(look.dirt), uRockC: lin(look.rock), uWaterC: lin(look.water),
-    uSpriteSun: light.spriteSun, uSpriteSky: light.spriteSky, uRim: [Math.sign(s[0]) * 1.2, -1.2], uBack: c.inv, uZenith: light.zenith, uHorizon: light.horizon, uCloudC: light.cloudC, uLand: [.85, .035, weather ? .36 : .5, info.night], uCasting: false,
+    uSpriteSun: light.spriteSun, uSpriteSky: light.spriteSky, uRim: [Math.sign(s[0]) * 1.2, -1.2], uBack: c.inv, uZenith: light.zenith, uHorizon: light.horizon, uCloudC: light.cloudC, uLand: [.85, .035, sky.cloud, info.night * (1 - sky.grey)], uCasting: false,
   };
 
+  const at = battle ? [.5, -1] : [info.target[0], info.target[1]]; if (level.grass?.total) trample(level, info, at); V.uTrail = field.tex; V.uTrailAt[0] = at[0]; V.uTrailAt[1] = at[1];
   // which copies can be seen, or throw a shadow into what can be seen
   const shown = [];
   for (const name in level.copies) {
@@ -4835,8 +4919,8 @@ function render(canvas, info) {
   gl.disable(gl.SAMPLE_ALPHA_TO_COVERAGE);
   if (level.grass) { use('grass', V); gl.bindVertexArray(level.grass.vao); gl.bindBuffer(gl.ARRAY_BUFFER, level.grass.buffer); }
   for (const k of level.grass?.chunks ?? []) {
-    const d = Math.hypot(k.x - c.eye[0], k.z - c.eye[2], c.eye[1]); if (d > 46 || !visible(c.vp, k.x, 0, k.z, 3)) continue;
-    const n = Math.ceil(k.count * (info.quality > 1 ? 1 : .6) * Math.min(1, Math.max(.16, 1.45 - d * .036)));
+    const d = Math.hypot(k.x - c.eye[0], k.z - c.eye[2], c.eye[1]); if (d > 46 * wide || !visible(c.vp, k.x, 0, k.z, 3)) continue;
+    const n = Math.ceil(k.count * (info.quality > 1 ? 1 : .6) * Math.min(1, Math.max(.16, 1.45 - d * .036 / wide)));
     gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 32, k.from * 32); gl.vertexAttribDivisor(0, 1);
     gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 32, k.from * 32 + 16); gl.vertexAttribDivisor(1, 1);
     gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 7, n);
@@ -4853,14 +4937,14 @@ function render(canvas, info) {
   gl.disable(gl.DEPTH_TEST); gl.depthMask(false); gl.bindVertexArray(quad);
   const t = targets, base = { ...V, uInv: c.inv, uB: null, uC: null, uD: null }, size = o => [1 / o.w, 1 / o.h];
   pass('ao', t.ao, { ...base, uA: t.z, uPx: size(t.ao) }); pass('aoBlur', t.aoSoft, { ...base, uA: t.ao.tex, uPx: size(t.ao) });
-  pass('shafts', t.shafts, { ...base, uA: t.z, uPx: size(t.shafts), uAir: [inside ? battle ? .13 : inside === 'room' ? .12 * (1 - info.night * .8) : .01 : (battle ? .05 : .016) * (1 - info.night * .6) * (weather && weather !== 'sun' ? .3 : 1), battle ? 26 : 30, inside ? 1 : 0] });
+  pass('shafts', t.shafts, { ...base, uA: t.z, uPx: size(t.shafts), uAir: [inside ? battle ? .13 : inside === 'room' ? .12 * (1 - info.night * .8) : .01 : (battle ? .05 : .016) * (1 - info.night * .6) * (1 - .75 * sky.grey), battle ? 26 : 30 * wide, inside ? 1 : 0] });
   pass('blur', t.shaftsB, { ...base, uA: t.shafts.tex, uPx: [1 / t.shafts.w, 0] }); pass('blur', t.shafts, { ...base, uA: t.shaftsB.tex, uPx: [0, 1 / t.shafts.h] });
   pass('combine', t.lit, { ...base, uA: t.scene.tex, uB: t.aoSoft.tex, uC: t.shafts.tex, uPx: size(t.lit) });
   pass('bright', t.glow[0], { ...base, uA: t.lit.tex, uPx: size(t.lit) });
   for (let i = 1; i < t.glow.length; i++) pass('shrink', t.glow[i], { ...base, uA: t.glow[i - 1].tex, uPx: size(t.glow[i - 1]) });
   for (let i = t.up.length - 1; i >= 0; i--) { const from = i === t.up.length - 1 ? t.glow[i + 1] : t.up[i + 1]; pass('grow', t.up[i], { ...base, uA: from.tex, uB: t.glow[i].tex, uPx: size(from) }); }
-  const b = c.box, far = battle ? null : Math.hypot(14.6);
-  pass('final', null, { ...base, uA: t.lit.tex, uB: t.z, uC: t.up[0].tex, uPx: [1 / px, 1 / py], uFocus: battle ? [6.2, 17, .035, py / 190] : [far - 4.6, far + 8, .045, py / 230], uFade: [...lin(info.fadeColor ?? '#000000').map(v => v ** (1 / 2.2)), info.fade ?? 0], uFlash: info.flash ? [...lin(info.flash.c).map(v => v ** (1 / 2.2)), info.flash.a] : [0, 0, 0, 0], uRain: [weather === 'storm' ? 1 : weather === 'rain' ? .6 : 0, +(weather === 'storm'), +(weather === 'sun')], uView: [(b.x + b.w / 2) / b.W, 1 - (b.y + b.h / 2) / b.H, Math.max(b.w, b.W * .8) / b.W, Math.max(b.h, b.H * .8) / b.H] });
+  const b = c.box, far = 14.6 * zoom;
+  pass('final', null, { ...base, uA: t.lit.tex, uB: t.z, uC: t.up[0].tex, uPx: [1 / px, 1 / py], uFocus: battle ? [6.2, 17, .035, py / 190] : [far - 4.6 * zoom, far + 8 * zoom, .045 / zoom, py / 230], uFade: [...lin(info.fadeColor ?? '#000000').map(v => v ** (1 / 2.2)), info.fade ?? 0], uFlash: info.flash ? [...lin(info.flash.c).map(v => v ** (1 / 2.2)), info.flash.a] : [0, 0, 0, 0], uRain: [sky.rain * .55, sky.snow, sky.wind], uView: [(b.x + b.w / 2) / b.W, 1 - (b.y + b.h / 2) / b.H, Math.max(b.w, b.W * .8) / b.W, Math.max(b.h, b.H * .8) / b.H] });
   gl.depthMask(true);
 }
 // Too slow for a while: draw fewer pixels. Never more again in the same visit, so it does not hunt up and down.
@@ -4886,6 +4970,126 @@ return {
   heightAt: (theme, x, z) => levels.get(theme)?.height(x, z) ?? 0,
   stats: () => ({ card: gl?.getParameter(gl.getExtension('WEBGL_debug_renderer_info')?.UNMASKED_RENDERER_WEBGL ?? gl.RENDERER), size: [out?.width, out?.height], scale, ms: +slow.toFixed(1), grass: [...levels.values()].map(l => l.grass?.total ?? 0), error: gl?.getError() }),
 };
+})();
+
+</script>
+<script>
+// The control dock: camera distance, time of day and weather for the player to choose, and the numbers the pictures are drawn with.
+// Choices live in the browser, not in the save. Battle weather (B.weather in game.js) keeps its own rules and always shows over the chosen sky.
+const DOCK = (() => {
+const MAX = 1.7, MIN = .55, KEYS = { time: 'wildrune-time', sky: 'wildrune-sky', zoom: 'wildrune-zoom' };
+const keep = (key, value) => { try { localStorage.setItem(key, String(value)); } catch { /* remembered for this visit only */ } };
+const read = key => { try { return localStorage.getItem(key); } catch { return null; } };
+
+// Times: the hour each one stands for. 'clock' lets the day run on.
+const TIMES = { clock: ['Clock runs', null], sunrise: ['Sunrise', 6.5], morning: ['Morning', 9], noon: ['Noon', 12], afternoon: ['Afternoon', 15], sunset: ['Sunset', 18.1], midnight: ['Midnight', 0] };
+// sun: sunlight left, grey: how far the sky turns dull, pale: brightness of that dull sky, cloud: the lower, the more clouds,
+// rain and snow: how much falls, wind: 1 is a breeze, fog: 1 is clear air, bolt: lightning now and then
+const CLEAR = { sun: 1, grey: 0, pale: 1, cloud: .5, rain: 0, snow: 0, wind: 1, fog: 1, bolt: 0 };
+const SKIES = {
+  clear: ['Clear', {}],
+  sunny: ['Sunny', { sun: 1.18, cloud: .64, wind: .7, fog: .8 }],
+  cloudy: ['Cloudy', { sun: .66, grey: .34, pale: 1.15, cloud: .42, wind: 1.3 }],
+  overcast: ['Overcast', { sun: .2, grey: .85, pale: 1.05, cloud: .3, wind: 1.1, fog: 1.5 }],
+  drizzle: ['Light rain', { sun: .24, grey: .8, pale: .95, cloud: .32, rain: .55, wind: 1.2, fog: 1.9 }],
+  rain: ['Heavy rain', { sun: .1, grey: 1, pale: .74, cloud: .28, rain: 1.25, wind: 1.7, fog: 2.8 }],
+  thunder: ['Thunderstorm', { sun: .05, grey: 1, pale: .5, cloud: .26, rain: 1.35, wind: 2.2, fog: 2.6, bolt: 1 }],
+  windy: ['Windy', { sun: .92, grey: .08, cloud: .46, wind: 2.8 }],
+  storm: ['Storm', { sun: .06, grey: 1, pale: .56, cloud: .26, rain: 1.7, wind: 3.4, fog: 2.6, bolt: .5 }],
+  fog: ['Fog', { sun: .2, grey: .9, pale: 1.2, cloud: .3, wind: .45, fog: 7 }],
+  snow: ['Snow', { sun: .36, grey: .72, pale: 1.3, cloud: .32, snow: 1, wind: .8, fog: 2.2 }],
+};
+const BATTLE = { rain: 'rain', storm: 'thunder', sun: 'sunny' };
+let time = TIMES[read(KEYS.time)] ? read(KEYS.time) : 'clock', sky = SKIES[read(KEYS.sky)] ? read(KEYS.sky) : 'clear';
+let goal = Math.min(MAX, Math.max(MIN, +read(KEYS.zoom) || 1)), zoom = goal, glide = null, bolt = 0, next = 400, late = [], dock = null, shown = '';
+const air = { ...CLEAR, ...SKIES[sky][1] };
+const still = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : { matches: false };
+
+// One game step (60 a second). state: S; battle: the battle's weather, or null
+function step(state, battle) {
+  zoom = Math.abs(goal - zoom) < .001 ? goal : zoom + (goal - zoom) * (still.matches ? 1 : .12);
+  const want = { ...CLEAR, ...SKIES[BATTLE[battle] ?? sky][1] };
+  for (const k in air) air[k] += (want[k] - air[k]) * .03;
+  if (state && TIMES[time][1] !== null) { // the clock always turns forward, then stands still
+    const day = 24 * HOUR, now = state.time ?? START_HOUR * HOUR, left = ((TIMES[time][1] * HOUR - now) % day + day) % day;
+    if (left > 8 && left < day - 8) { glide ??= { from: now, left, t: 0 }; glide.t = Math.min(1, glide.t + (still.matches ? 1 : 1 / 170)); state.time = glide.from + glide.left * glide.t * glide.t * (3 - 2 * glide.t); }
+    else { glide = null; state.time = now + (left < day / 2 ? left : left - day); }
+  } else glide = null;
+  bolt *= .86;
+  if (air.bolt > .3 && !still.matches && --next <= 0) { bolt = 1; next = Math.round((240 + Math.random() * 520) / air.bolt); late = [5 + Math.random() * 6, 24 + Math.random() * 80]; }
+  late = late.map(t => t - 1).filter((t, i, all) => { if (t > 0) return true; if (all.length === 2) bolt = .8; else if (typeof thunder === 'function') thunder(); return false; });
+}
+
+// The dock itself -------------------------------------------------------------------------------
+const svg = body => `<svg viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${body}</svg>`;
+const CLOUD = y => `<path d="M5.5 ${y + 6}h9a3 3 0 0 0 .3-6 4.6 4.6 0 0 0-8.8-.6A3.4 3.4 0 0 0 5.5 ${y + 6}z"/>`;
+const rays = (cx, cy, r) => [0, 1, 2, 3, 4, 5, 6, 7].map(i => { const a = i * Math.PI / 4, c = Math.cos(a), s = Math.sin(a); return `M${(cx + c * r).toFixed(1)} ${(cy + s * r).toFixed(1)}L${(cx + c * (r + 2)).toFixed(1)} ${(cy + s * (r + 2)).toFixed(1)}`; }).join('');
+const half = (y, mark) => `<path d="M2.5 14.5h15M6 14.5a4 4 0 0 1 8 0M${y}"/>${mark}`;
+const ICON = {
+  clock: svg('<circle cx="10" cy="10" r="7"/><path d="M10 6v4l2.6 1.8"/>'),
+  sunrise: svg(half('10 3v4.5M7.8 5.2 10 3l2.2 2.2', '')), sunset: svg(half('10 7.5V3M7.8 5.3 10 7.5l2.2-2.2', '')),
+  morning: svg(half('10 5v2.5M4.5 7.5l1.6 1.6M15.5 7.5l-1.6 1.6', '')),
+  noon: svg(`<circle cx="10" cy="10" r="3.6" fill="currentColor"/><path d="${rays(10, 10, 5.8)}"/>`),
+  afternoon: svg(`<circle cx="10" cy="10" r="3.4"/><path d="${rays(10, 10, 5.6)}"/>`),
+  midnight: svg('<path d="M15.8 12.4A6.6 6.6 0 0 1 7.6 4.2a6.6 6.6 0 1 0 8.2 8.2z"/>'),
+  clear: svg(`<circle cx="7.5" cy="7.5" r="3"/><path d="M7.5 2v1M2 7.5h1M3.6 3.6l.7.7M11.4 3.6l-.7.7"/>${CLOUD(10.5)}`),
+  sunny: svg(`<circle cx="10" cy="10" r="3.6" fill="currentColor"/><path d="${rays(10, 10, 5.8)}"/>`),
+  cloudy: svg(CLOUD(7)), overcast: svg(CLOUD(4.5) + '<path d="M4 14h12M6.5 17h7"/>'),
+  drizzle: svg(CLOUD(4) + '<path d="M8 13.5l-.8 2M12.5 13.5l-.8 2"/>'), rain: svg(CLOUD(4) + '<path d="M6.5 13l-1.4 4M10.3 13l-1.4 4M14 13l-1.4 4"/>'),
+  thunder: svg(CLOUD(4) + '<path d="M10.8 11.5 8.6 14.6h3L9.4 18"/>'), windy: svg('<path d="M3 8h8.5a2.2 2.2 0 1 0-2-3M3 11.5h12a2.2 2.2 0 1 1-2 3M3 15h5"/>'),
+  storm: svg(CLOUD(3) + '<path d="M9.8 10.5 8 13h2.4l-1.6 2.6M3 14h2.5M13 13.5h4M12 17h3.5"/>'), fog: svg('<path d="M4 6h12M2.5 9.5h12M5.5 13h12M4 16.5h9"/>'),
+  snow: svg('<path d="M10 3v14M4 6.5l12 7M16 6.5l-12 7M8.2 4.2 10 6l1.8-1.8M8.2 15.8 10 14l1.8 1.8"/>'),
+  minus: svg('<path d="M5 10h10"/>'), plus: svg('<path d="M5 10h10M10 5v10"/>'), help: svg('<rect x="2.5" y="5.5" width="15" height="9" rx="1"/><path d="M5.5 8.5h.1M8.5 8.5h.1M11.5 8.5h.1M14.5 8.5h.1M7 11.7h6"/>'),
+};
+const setZoom = z => { goal = Math.min(MAX, Math.max(MIN, Math.round(z * 100) / 100)); keep(KEYS.zoom, goal); paint(); };
+const nearer = () => setZoom(goal / 1.14), further = () => setZoom(goal * 1.14), reset = () => setZoom(1);
+function setTime(id) { time = id; glide = null; keep(KEYS.time, id); paint(); }
+function setSky(id) { sky = id; next = 60; keep(KEYS.sky, id); paint(); }
+const inDock = e => !!e.target?.closest?.('#dock');
+
+function build() {
+  dock = document.getElementById('dock');
+  if (!dock) return;
+  const menu = (id, name, list, set) => `<button id="dock-${id}" popovertarget="list-${id}" aria-label="${name}"></button>
+    <div id="list-${id}" class="list" popover role="group" aria-label="${name}"><h2>${name}</h2>${Object.entries(list).map(([k, [label]]) => `<button data-${id}="${k}">${ICON[k]}<span>${label}</span></button>`).join('')}</div>`;
+  dock.innerHTML = `<div id="dock-camera" role="group" aria-label="Camera"><button data-zoom="out" aria-label="Zoom out" title="Zoom out ( - )">${ICON.minus}</button><button data-zoom="reset" id="dock-reset" title="Reset camera ( 0 )"></button><button data-zoom="in" aria-label="Zoom in" title="Zoom in ( + )">${ICON.plus}</button></div>
+    ${menu('time', 'Time of day', TIMES)}${menu('sky', 'Weather', SKIES)}
+    <button id="dock-help" popovertarget="help" aria-label="Controls" title="Controls">${ICON.help}</button>`;
+  dock.append(document.getElementById('help')); // the list of controls opens from the dock
+  dock.addEventListener('click', e => {
+    const b = e.target.closest('button'), d = b?.dataset ?? {};
+    if (d.zoom) ({ in: nearer, out: further, reset })[d.zoom]();
+    if (d.time) setTime(d.time);
+    if (d.sky) setSky(d.sky);
+    if (d.time || d.sky) b.closest('.list').hidePopover();
+    if (b && e.detail && !b.hasAttribute('popovertarget')) document.activeElement.blur(); // after a mouse click the keys belong to the game again
+  });
+  addEventListener('keydown', e => {
+    if (inDock(e) || typing !== null || e.ctrlKey || e.metaKey || e.altKey || !wide()) return;
+    const go = { '+': nearer, '=': nearer, '-': further, 0: reset }[e.key];
+    if (go) { e.preventDefault(); go(); }
+  });
+  addEventListener('wheel', e => { // lists use the wheel themselves
+    if (layers.length || inDock(e) || !wide() || !e.deltaY || e.ctrlKey) return;
+    e.preventDefault();
+    setZoom(goal * Math.exp(Math.sign(e.deltaY) * Math.min(120, Math.abs(e.deltaY)) * .0011));
+  }, { passive: false });
+  paint();
+}
+const wide = () => deep && view === drawWorld; // the battle camera stands still: every move is aimed for it
+function paint() {
+  if (!dock) return;
+  const put = (id, icon, label) => { const b = document.getElementById(id); b.innerHTML = ICON[icon]; b.title = label; };
+  put('dock-time', time, `Time of day: ${TIMES[time][0]}`); put('dock-sky', sky, `Weather: ${SKIES[sky][0]}`);
+  const r = document.getElementById('dock-reset'); r.textContent = `${Math.round(100 / goal)}%`; r.setAttribute('aria-label', `Camera at ${Math.round(100 / goal)}%, reset`);
+  for (const b of dock.querySelectorAll('[data-time],[data-sky]')) b.setAttribute('aria-pressed', String(b.dataset.time === time || b.dataset.sky === sky));
+}
+function show(playing, bars) { // once a frame: which parts of the dock make sense now
+  if (!dock) return;
+  const now = bars ? 'none' : playing ? wide() ? 'all' : 'sky' : 'help';
+  if (now !== shown) dock.dataset.show = shown = now;
+}
+return { build, step, show, setTime, setSky, setZoom, inDock, air, get zoom() { return zoom; }, get bolt() { return bolt; }, get time() { return time; }, get sky() { return sky; }, TIMES, SKIES };
 })();
 
 </script>
@@ -4986,6 +5190,7 @@ function runStep() {
   if (due < 1) return;
   due--; tick++;
   if (S && view === drawWorld) S.time = (S.time ?? START_HOUR * HOUR) + 1;
+  dock?.step(view === drawWorld ? S : null, view === drawBattle ? B.weather : null);
   now = pressed; pressed = '';
   click = clicked; clicked = null;
   wander(view === drawWorld && !layers.length && !fade && !busy);
@@ -5006,6 +5211,7 @@ function frame(t) {
   else { if (world3d) world3d.hide(); applyEffects(); }
   document.body.classList.toggle('deep', deep);
   document.body.classList.toggle('bars', deep && layers.includes(cineBars));
+  dock?.show(!!S && !!P && (view === drawWorld || view === drawBattle), layers.includes(cineBars));
   due = Math.min(due + n, 5);
   runStep();
 }
@@ -5028,6 +5234,7 @@ function draw() {
 // The 2.5D view (w3d.js) draws places and battles as a real landscape or room behind this canvas. Without it, or with View on Classic, everything is drawn here.
 const VIEW_KEY = 'wildrune-view', VIEWS = ['Classic', '2.5D', '2.5D high'];
 const world3d = typeof W3D === 'undefined' ? null : W3D;
+const dock = typeof DOCK === 'undefined' ? null : DOCK; // camera, time of day and weather
 let deep = false, viewLevel = VIEWS[stored(VIEW_KEY)] ? +stored(VIEW_KEY) : 2;
 const deepScene = () => !!world3d && !world3d.failed && viewLevel > 0 && !!S && !!P && (view === drawWorld || view === drawBattle);
 const boxes = new WeakMap();
@@ -5060,12 +5267,12 @@ function worldCards() {
 }
 function drawDeep() {
   effects?.hide();
-  const common = { hour: hour(), night: nightness(), dusk: duskness(), time: tick / 60, theme: S.map, calm: calm.matches, fade, fadeColor, quality: viewLevel };
+  const common = { hour: hour(), night: nightness(), dusk: duskness(), time: tick / 60, theme: S.map, calm: calm.matches, fade, fadeColor, quality: viewLevel, air: dock?.air, bolt: dock?.bolt, zoom: dock?.zoom };
   if (view === drawWorld) return world3d.frame(ctx.canvas, { ...common, kind: 'world', target: [P.px / 16 + .5, P.py / 16 + .5], hole: [P.px / 16 + .5, P.py / 16 + .78], sprites: worldCards() });
-  const sprites = [], t = tick % 320, strike = B.weather === 'storm' && !calm.matches && (t < 3 || t > 7 && t < 10);
+  const sprites = [];
   if (B.showTrainer && personPicture(B.trainer.id)) sprites.push(battleCard(personPicture(B.trainer.id), 136, -10));
   for (const [side, x, y, back] of [[B.foe, 136, -10, false], [B.me, 12, 16, true]]) if (!side.hide) sprites.push(battleCard(monSprite(side.mon.line, side.mon.stage, back), x, y, side));
-  world3d.frame(ctx.canvas, { ...common, kind: 'battle', sprites, weather: B.weather, dim: B.dim, shake: calm.matches ? 0 : B.shake, flash: strike ? { c: '#ecf0ff', a: .4 } : B.flash?.a > .02 ? B.flash : null });
+  world3d.frame(ctx.canvas, { ...common, kind: 'battle', sprites, dim: B.dim, shake: calm.matches ? 0 : B.shake, flash: B.flash?.a > .02 ? B.flash : null });
 }
 // Screen effects are optional: with fx.js missing or failing, the plain canvas is the game.
 let effects = typeof FX === 'undefined' ? null : FX, covered = -1; // covered = tick at which a full-screen list hid the scene
@@ -5513,7 +5720,7 @@ function drawWorld() {
   ctx.restore();
   tint(ctx, m.tint, 240, 160);
   if (typeof drawAmbient === 'function') drawAmbient(ctx, S.map, tick, cx, cy);
-  if (outdoors(m)) drawSky(nightness(), duskness(), 160);
+  if (outdoors(m)) { drawSky(nightness(), duskness(), 160); drawWeather(CLASSIC_SKY[dock?.sky], 160); }
   if (m.dark && !effects?.level) { // the effects light the cave themselves
     const mid = Math.round(P.px) - cx + 8, eye = Math.round(P.py) - cy + 4;
     ctx.fillStyle = 'rgba(8,8,28,.3)';
@@ -5967,24 +6174,31 @@ function pickWeather() {
   return r < .14 ? 'rain' : r < .24 ? 'storm' : r < .36 && nightness() < .5 ? 'sun' : null;
 }
 const calm = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : { matches: false };
-function drawWeather() {
-  const w = B.weather;
+const CLASSIC_SKY = { sunny: 'sun', cloudy: 'cloudy', overcast: 'overcast', drizzle: 'rain', rain: 'rain', thunder: 'storm', storm: 'storm', fog: 'fog', snow: 'snow' };
+// h: how much of the screen is open air
+function drawWeather(w, h = 112) {
+  if (w === 'fog' || w === 'cloudy' || w === 'overcast') { ctx.fillStyle = w === 'fog' ? 'rgba(200,210,222,.42)' : 'rgba(60,72,92,.2)'; ctx.fillRect(0, 0, 240, h); return; }
+  if (w === 'snow') {
+    ctx.fillStyle = 'rgba(206,220,244,.2)'; ctx.fillRect(0, 0, 240, h); ctx.fillStyle = 'rgba(255,255,255,.85)';
+    for (let i = 0; i < 60; i++) ctx.fillRect(Math.round((i * 97 + Math.sin(tick / 40 + i) * 8 + tick * .2) % 240), Math.round((i * 61 + tick * (.4 + i % 3 * .2)) % h), 1 + (i & 1), 1 + (i & 1));
+    return;
+  }
   if (w === 'sun') {
-    ctx.fillStyle = 'rgba(255,196,110,.1)'; ctx.fillRect(0, 0, 240, 112);
-    for (let i = 0; i < 12; i++) { ctx.fillStyle = `rgba(255,244,190,${(.35 + .3 * Math.sin(tick / 20 + i)).toFixed(2)})`; ctx.fillRect(Math.round((i * 53 + tick * .3) % 240), Math.round((i * 29 + Math.sin(tick / 30 + i) * 6 + 106) % 106), 1, 1); }
+    ctx.fillStyle = 'rgba(255,196,110,.1)'; ctx.fillRect(0, 0, 240, h);
+    for (let i = 0; i < 12; i++) { ctx.fillStyle = `rgba(255,244,190,${(.35 + .3 * Math.sin(tick / 20 + i)).toFixed(2)})`; ctx.fillRect(Math.round((i * 53 + tick * .3) % 240), Math.round((i * 29 + Math.sin(tick / 30 + i) * 6 + h - 6) % (h - 6)), 1, 1); }
     return;
   }
   if (!w) return;
   const storm = w === 'storm', speed = storm ? 6 : 4;
-  ctx.fillStyle = storm ? 'rgba(14,16,44,.5)' : 'rgba(34,52,90,.26)'; ctx.fillRect(0, 0, 240, 112);
+  ctx.fillStyle = storm ? 'rgba(14,16,44,.5)' : 'rgba(34,52,90,.26)'; ctx.fillRect(0, 0, 240, h);
   ctx.fillStyle = 'rgba(206,222,255,.6)';
   for (let i = 0; i < (storm ? 70 : 44); i++) { // slanted streaks, and a tiny splash where each lands
-    const x = (i * 97 + tick * speed * .5) % 260 - 10, y = (i * 61 + tick * speed) % 124 - 12;
+    const x = (i * 97 + tick * speed * .5) % 260 - 10, y = (i * 61 + tick * speed) % (h + 12) - 12;
     for (let k = 0; k < 4; k++) ctx.fillRect(Math.round(x - k * .5), Math.round(y + k), 1, 1);
-    if (y > 100) ctx.fillRect(Math.round(x) - 1, 108, 3, 1);
+    if (y > h - 12) ctx.fillRect(Math.round(x) - 1, h - 4, 3, 1);
   }
   const t = tick % 320; // lightning now and then
-  if (storm && !calm.matches && (t < 3 || t > 7 && t < 10)) { ctx.fillStyle = 'rgba(236,240,255,.4)'; ctx.fillRect(0, 0, 240, 112); }
+  if (storm && !calm.matches && (t < 3 || t > 7 && t < 10)) { ctx.fillStyle = 'rgba(236,240,255,.4)'; ctx.fillRect(0, 0, 240, h); }
 }
 function drawBattle() {
   if (deep) { // w3d.js draws the field, the Runekin and the weather
@@ -6004,7 +6218,8 @@ function drawBattle() {
   drawSide(B.me, 12, 16, true); // feet on the text box: every back picture fits 96 wide and 70 tall
   drawParts();
   ctx.restore();
-  if (B.weather) drawWeather();
+  const air = B.weather ?? (outdoors() ? CLASSIC_SKY[dock?.sky] : null);
+  if (air) drawWeather(air);
   drawBattlePanels();
 }
 function drawBattlePanels() {
@@ -6761,9 +6976,7 @@ async function main() {
 }
 
 function resize() {
-  const c = ctx.canvas, help = document.getElementById('help').offsetHeight;
-  const room = innerHeight - (help < innerHeight * .15 ? help : 0); // in a short window the controls move below the fold
-  const scale = Math.max(1, Math.min(innerWidth / 240, room / 160));
+  const c = ctx.canvas, scale = Math.max(1, Math.min(innerWidth / 240, innerHeight / 160));
   c.style.width = 240 * scale + 'px';
   c.style.height = 160 * scale + 'px';
   document.body.style.setProperty('--screen-h', c.style.height);
@@ -6772,11 +6985,12 @@ function resize() {
 if (typeof document !== 'undefined') {
   ctx = document.getElementById('screen').getContext('2d');
   ctx.imageSmoothingEnabled = false;
+  dock?.build();
   addEventListener('resize', resize);
   resize();
   addEventListener('keydown', e => {
     const key = e.key.toLowerCase();
-    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.ctrlKey || e.metaKey || e.altKey || dock?.inDock(e)) return;
     if (typing !== null) {
       if (key === 'enter') { if (!e.repeat) pressed = key; }
       else if (key === 'backspace') typing = typing.slice(0, -1);
@@ -6804,6 +7018,7 @@ if (typeof document !== 'undefined') {
   addEventListener('mousedown', () => { focusClick = !document.hasFocus(); });
   addEventListener('click', e => {
     const p = toScreen(e);
+    if (dock?.inDock(e)) return wakeSound();
     if (!onScreen(p)) return;
     wakeSound();
     if (focusClick || (!layers.length && heldDir())) return;

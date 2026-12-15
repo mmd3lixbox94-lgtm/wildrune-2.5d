@@ -122,6 +122,8 @@ const roar = () => play([
   ['noise', [1500, 2800, 1200], 2.2, .9, .15, null, 61],
   ['sine', [42, 58, 30], 3.4, 1],
 ]);
+// A long roll, now near, now far
+const thunder = () => { const d = Math.random(); play([['noise', [420 - d * 200, 160, 220, 90], 2.6 + d, 2.2 - d, 0, null, 9], ['noise', [1800, 500, 200], .5, 1.1 * (1 - d), 0], ['sine', [62, 40, 52, 30], 2.8 + d, .8]]); };
 const fire = () => play([
   ['noise', [300, 1600, 900, 350], 2.4, 2.4, 0, null, 13],
   ['noise', [2500, 5200, 3000], 2, .8, .1, null, 29],

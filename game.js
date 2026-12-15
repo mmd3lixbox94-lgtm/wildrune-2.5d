@@ -94,6 +94,7 @@ function runStep() {
   if (due < 1) return;
   due--; tick++;
   if (S && view === drawWorld) S.time = (S.time ?? START_HOUR * HOUR) + 1;
+  dock?.step(view === drawWorld ? S : null, view === drawBattle ? B.weather : null);
   now = pressed; pressed = '';
   click = clicked; clicked = null;
   wander(view === drawWorld && !layers.length && !fade && !busy);
@@ -114,6 +115,7 @@ function frame(t) {
   else { if (world3d) world3d.hide(); applyEffects(); }
   document.body.classList.toggle('deep', deep);
   document.body.classList.toggle('bars', deep && layers.includes(cineBars));
+  dock?.show(!!S && !!P && (view === drawWorld || view === drawBattle), layers.includes(cineBars));
   due = Math.min(due + n, 5);
   runStep();
 }
@@ -136,6 +138,7 @@ function draw() {
 // The 2.5D view (w3d.js) draws places and battles as a real landscape or room behind this canvas. Without it, or with View on Classic, everything is drawn here.
 const VIEW_KEY = 'wildrune-view', VIEWS = ['Classic', '2.5D', '2.5D high'];
 const world3d = typeof W3D === 'undefined' ? null : W3D;
+const dock = typeof DOCK === 'undefined' ? null : DOCK; // camera, time of day and weather
 let deep = false, viewLevel = VIEWS[stored(VIEW_KEY)] ? +stored(VIEW_KEY) : 2;
 const deepScene = () => !!world3d && !world3d.failed && viewLevel > 0 && !!S && !!P && (view === drawWorld || view === drawBattle);
 const boxes = new WeakMap();
@@ -168,12 +171,12 @@ function worldCards() {
 }
 function drawDeep() {
   effects?.hide();
-  const common = { hour: hour(), night: nightness(), dusk: duskness(), time: tick / 60, theme: S.map, calm: calm.matches, fade, fadeColor, quality: viewLevel };
+  const common = { hour: hour(), night: nightness(), dusk: duskness(), time: tick / 60, theme: S.map, calm: calm.matches, fade, fadeColor, quality: viewLevel, air: dock?.air, bolt: dock?.bolt, zoom: dock?.zoom };
   if (view === drawWorld) return world3d.frame(ctx.canvas, { ...common, kind: 'world', target: [P.px / 16 + .5, P.py / 16 + .5], hole: [P.px / 16 + .5, P.py / 16 + .78], sprites: worldCards() });
-  const sprites = [], t = tick % 320, strike = B.weather === 'storm' && !calm.matches && (t < 3 || t > 7 && t < 10);
+  const sprites = [];
   if (B.showTrainer && personPicture(B.trainer.id)) sprites.push(battleCard(personPicture(B.trainer.id), 136, -10));
   for (const [side, x, y, back] of [[B.foe, 136, -10, false], [B.me, 12, 16, true]]) if (!side.hide) sprites.push(battleCard(monSprite(side.mon.line, side.mon.stage, back), x, y, side));
-  world3d.frame(ctx.canvas, { ...common, kind: 'battle', sprites, weather: B.weather, dim: B.dim, shake: calm.matches ? 0 : B.shake, flash: strike ? { c: '#ecf0ff', a: .4 } : B.flash?.a > .02 ? B.flash : null });
+  world3d.frame(ctx.canvas, { ...common, kind: 'battle', sprites, dim: B.dim, shake: calm.matches ? 0 : B.shake, flash: B.flash?.a > .02 ? B.flash : null });
 }
 // Screen effects are optional: with fx.js missing or failing, the plain canvas is the game.
 let effects = typeof FX === 'undefined' ? null : FX, covered = -1; // covered = tick at which a full-screen list hid the scene
@@ -621,7 +624,7 @@ function drawWorld() {
   ctx.restore();
   tint(ctx, m.tint, 240, 160);
   if (typeof drawAmbient === 'function') drawAmbient(ctx, S.map, tick, cx, cy);
-  if (outdoors(m)) drawSky(nightness(), duskness(), 160);
+  if (outdoors(m)) { drawSky(nightness(), duskness(), 160); drawWeather(CLASSIC_SKY[dock?.sky], 160); }
   if (m.dark && !effects?.level) { // the effects light the cave themselves
     const mid = Math.round(P.px) - cx + 8, eye = Math.round(P.py) - cy + 4;
     ctx.fillStyle = 'rgba(8,8,28,.3)';
@@ -1075,24 +1078,31 @@ function pickWeather() {
   return r < .14 ? 'rain' : r < .24 ? 'storm' : r < .36 && nightness() < .5 ? 'sun' : null;
 }
 const calm = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : { matches: false };
-function drawWeather() {
-  const w = B.weather;
+const CLASSIC_SKY = { sunny: 'sun', cloudy: 'cloudy', overcast: 'overcast', drizzle: 'rain', rain: 'rain', thunder: 'storm', storm: 'storm', fog: 'fog', snow: 'snow' };
+// h: how much of the screen is open air
+function drawWeather(w, h = 112) {
+  if (w === 'fog' || w === 'cloudy' || w === 'overcast') { ctx.fillStyle = w === 'fog' ? 'rgba(200,210,222,.42)' : 'rgba(60,72,92,.2)'; ctx.fillRect(0, 0, 240, h); return; }
+  if (w === 'snow') {
+    ctx.fillStyle = 'rgba(206,220,244,.2)'; ctx.fillRect(0, 0, 240, h); ctx.fillStyle = 'rgba(255,255,255,.85)';
+    for (let i = 0; i < 60; i++) ctx.fillRect(Math.round((i * 97 + Math.sin(tick / 40 + i) * 8 + tick * .2) % 240), Math.round((i * 61 + tick * (.4 + i % 3 * .2)) % h), 1 + (i & 1), 1 + (i & 1));
+    return;
+  }
   if (w === 'sun') {
-    ctx.fillStyle = 'rgba(255,196,110,.1)'; ctx.fillRect(0, 0, 240, 112);
-    for (let i = 0; i < 12; i++) { ctx.fillStyle = `rgba(255,244,190,${(.35 + .3 * Math.sin(tick / 20 + i)).toFixed(2)})`; ctx.fillRect(Math.round((i * 53 + tick * .3) % 240), Math.round((i * 29 + Math.sin(tick / 30 + i) * 6 + 106) % 106), 1, 1); }
+    ctx.fillStyle = 'rgba(255,196,110,.1)'; ctx.fillRect(0, 0, 240, h);
+    for (let i = 0; i < 12; i++) { ctx.fillStyle = `rgba(255,244,190,${(.35 + .3 * Math.sin(tick / 20 + i)).toFixed(2)})`; ctx.fillRect(Math.round((i * 53 + tick * .3) % 240), Math.round((i * 29 + Math.sin(tick / 30 + i) * 6 + h - 6) % (h - 6)), 1, 1); }
     return;
   }
   if (!w) return;
   const storm = w === 'storm', speed = storm ? 6 : 4;
-  ctx.fillStyle = storm ? 'rgba(14,16,44,.5)' : 'rgba(34,52,90,.26)'; ctx.fillRect(0, 0, 240, 112);
+  ctx.fillStyle = storm ? 'rgba(14,16,44,.5)' : 'rgba(34,52,90,.26)'; ctx.fillRect(0, 0, 240, h);
   ctx.fillStyle = 'rgba(206,222,255,.6)';
   for (let i = 0; i < (storm ? 70 : 44); i++) { // slanted streaks, and a tiny splash where each lands
-    const x = (i * 97 + tick * speed * .5) % 260 - 10, y = (i * 61 + tick * speed) % 124 - 12;
+    const x = (i * 97 + tick * speed * .5) % 260 - 10, y = (i * 61 + tick * speed) % (h + 12) - 12;
     for (let k = 0; k < 4; k++) ctx.fillRect(Math.round(x - k * .5), Math.round(y + k), 1, 1);
-    if (y > 100) ctx.fillRect(Math.round(x) - 1, 108, 3, 1);
+    if (y > h - 12) ctx.fillRect(Math.round(x) - 1, h - 4, 3, 1);
   }
   const t = tick % 320; // lightning now and then
-  if (storm && !calm.matches && (t < 3 || t > 7 && t < 10)) { ctx.fillStyle = 'rgba(236,240,255,.4)'; ctx.fillRect(0, 0, 240, 112); }
+  if (storm && !calm.matches && (t < 3 || t > 7 && t < 10)) { ctx.fillStyle = 'rgba(236,240,255,.4)'; ctx.fillRect(0, 0, 240, h); }
 }
 function drawBattle() {
   if (deep) { // w3d.js draws the field, the Runekin and the weather
@@ -1112,7 +1122,8 @@ function drawBattle() {
   drawSide(B.me, 12, 16, true); // feet on the text box: every back picture fits 96 wide and 70 tall
   drawParts();
   ctx.restore();
-  if (B.weather) drawWeather();
+  const air = B.weather ?? (outdoors() ? CLASSIC_SKY[dock?.sky] : null);
+  if (air) drawWeather(air);
   drawBattlePanels();
 }
 function drawBattlePanels() {
@@ -1869,9 +1880,7 @@ async function main() {
 }
 
 function resize() {
-  const c = ctx.canvas, help = document.getElementById('help').offsetHeight;
-  const room = innerHeight - (help < innerHeight * .15 ? help : 0); // in a short window the controls move below the fold
-  const scale = Math.max(1, Math.min(innerWidth / 240, room / 160));
+  const c = ctx.canvas, scale = Math.max(1, Math.min(innerWidth / 240, innerHeight / 160));
   c.style.width = 240 * scale + 'px';
   c.style.height = 160 * scale + 'px';
   document.body.style.setProperty('--screen-h', c.style.height);
@@ -1880,11 +1889,12 @@ function resize() {
 if (typeof document !== 'undefined') {
   ctx = document.getElementById('screen').getContext('2d');
   ctx.imageSmoothingEnabled = false;
+  dock?.build();
   addEventListener('resize', resize);
   resize();
   addEventListener('keydown', e => {
     const key = e.key.toLowerCase();
-    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.ctrlKey || e.metaKey || e.altKey || dock?.inDock(e)) return;
     if (typing !== null) {
       if (key === 'enter') { if (!e.repeat) pressed = key; }
       else if (key === 'backspace') typing = typing.slice(0, -1);
@@ -1912,6 +1922,7 @@ if (typeof document !== 'undefined') {
   addEventListener('mousedown', () => { focusClick = !document.hasFocus(); });
   addEventListener('click', e => {
     const p = toScreen(e);
+    if (dock?.inDock(e)) return wakeSound();
     if (!onScreen(p)) return;
     wakeSound();
     if (focusClick || (!layers.length && heldDir())) return;
