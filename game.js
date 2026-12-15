@@ -41,11 +41,13 @@ function readSave(text) {
 
   const readMon = m => {
     const bad = 'One of its Runekin is damaged.';
-    need(isObj(m) && own(LINES, m.line) && own(NATURES, m.nature) && int(m.level, 1, MAX_LEVEL) && int(m.stage, 0, stageAt(m.level)), bad);
-    need(int(m.xp, xpFor(m.level), m.level === MAX_LEVEL ? xpFor(MAX_LEVEL) : xpFor(m.level + 1) - 1), bad);
+    need(isObj(m) && own(LINES, m.line) && own(NATURES, m.nature) && int(m.level, 1, MAX_LEVEL) && int(m.stage, 0, stageAt(m.level, m.line)), bad);
+    const top = m.level === MAX_LEVEL ? xpFor(MAX_LEVEL, m.line) : xpFor(m.level + 1, m.line) - 1, oldTop = m.level === MAX_LEVEL ? oldXpFor(MAX_LEVEL) : oldXpFor(m.level + 1) - 1;
+    need(int(m.xp, Math.min(xpFor(m.level, m.line), oldXpFor(m.level)), Math.max(top, oldTop)), bad);
+    need(m.iv === undefined || Array.isArray(m.iv) && m.iv.length === 4 && m.iv.every(v => int(v, 0, 31)), bad);
     need(Array.isArray(m.moves) && int(m.moves.length, 1, 4) && m.moves.every(v => isObj(v) && own(MOVES, v.id) && int(v.pp, 0, MOVES[v.id].pp)), bad);
     need(new Set(m.moves.map(v => v.id)).size === m.moves.length, bad);
-    const mon = { line: m.line, level: m.level, stage: m.stage, xp: m.xp, nature: m.nature, moves: m.moves.map(v => ({ id: v.id, pp: v.pp })) };
+    const mon = { line: m.line, level: m.level, stage: m.stage, xp: Math.min(top, Math.max(xpFor(m.level, m.line), m.xp)), nature: m.nature, moves: m.moves.map(v => ({ id: v.id, pp: v.pp })), iv: m.iv ? [...m.iv] : newIvs() };
     need(int(m.hp, 0, stat(mon, 'hp')), bad);
     mon.hp = m.hp;
     return mon;
@@ -203,7 +205,7 @@ async function say(text, auto = false, who = null) {
       for (;;) {
         await step();
         const done = shown >= total;
-        shown += 2;
+        shown += TEXT_SPEEDS[textSpeed][1];
         talking = shown < total;
         if (done) age++;
         if (take('ok') || take('back') || takeClick()) {
@@ -292,7 +294,7 @@ function drawMon(mon) {
   drawText(ctx, `HP ${mon.hp}/${stat(mon, 'hp')}`, x, 27);
   [['atk', 'Attack'], ['def', 'Defense'], ['spd', 'Speed']].forEach(([k, label], i) =>
     drawText(ctx, `${label} ${stat(mon, k)}`, x, 37 + i * 10, k === up ? '#c83828' : k === down ? '#3868c0' : undefined));
-  drawText(ctx, mon.level < MAX_LEVEL ? `Next level: ${xpFor(mon.level + 1) - mon.xp} XP` : 'Top level', x, 68);
+  drawText(ctx, mon.level < MAX_LEVEL ? `Next level: ${xpFor(mon.level + 1, mon.line) - mon.xp} XP` : 'Top level', x, 68);
   drawText(ctx, ability.name, x, 80, '#7848a0');
   wrap(ability.info, 138).forEach((l, i) => drawText(ctx, l, x, 90 + i * 10));
   mon.moves.forEach((m, i) => {
@@ -816,11 +818,36 @@ async function storage() {
 }
 
 const LEVELS = ['Off', 'Low', 'Medium', 'High'];
+const TEXT_SPEEDS = [['Slow', 1], ['Normal', 2], ['Fast', 4], ['Instant', 999]], TEXT_KEY = 'wildrune-text-speed';
+let textSpeed = [0, 1, 2, 3].includes(+stored(TEXT_KEY)) && stored(TEXT_KEY) !== null ? +stored(TEXT_KEY) : 1;
+async function settings(x = 62, y = 30) {
+  for (let i = 0; ;) {
+    const rows = [['Sound', LEVELS[soundLevel()]], ...(effects ? [['Effects', effects.levels[effects.level]]] : []), ['Text', TEXT_SPEEDS[textSpeed][0]], 'Back'];
+    i = await choose(rows, { x, y, w: 104, at: i });
+    const name = rows[i]?.[0], sub = { x: x + 24, y: y + 12 };
+    if (name === 'Sound') {
+      const level = await choose(LEVELS, { ...sub, at: soundLevel() });
+      if (level >= 0) { setSound(level); sfx('confirm'); }
+    } else if (name === 'Effects') {
+      const level = await choose(effects.levels, { ...sub, at: effects.level });
+      if (level >= 0) {
+        effects.setLevel(level);
+        try { localStorage.setItem(FX_KEY, String(level)); } catch { /* remembered for this visit only */ }
+      }
+    } else if (name === 'Text') {
+      const s = await choose(TEXT_SPEEDS.map(t => t[0]), { ...sub, at: textSpeed });
+      if (s >= 0) {
+        textSpeed = s;
+        try { localStorage.setItem(TEXT_KEY, String(s)); } catch { /* remembered for this visit only */ }
+      }
+    } else return;
+  }
+}
 async function menu() {
   P.frame = 0;
   sfx('confirm');
   for (let i = 0; ;) {
-    const rows = ['Runekin', 'Bag', 'Save', 'Save file', ['Sound', LEVELS[soundLevel()]], ...(effects ? [['Effects', effects.levels[effects.level]]] : []), 'Close'];
+    const rows = ['Runekin', 'Bag', 'Save', 'Save file', 'Settings', 'Close'];
     i = await choose(rows, { x: 146, y: 4, w: 94, at: i, info: () => {
       drawWindow(ctx, 4, 128, 112, 28);
       drawText(ctx, S.name, 11, 133);
@@ -830,21 +857,13 @@ async function menu() {
     else if (i === 1) await bagScreen();
     else if (i === 2) return saveGame();
     else if (i === 3) return saveFile();
-    else if (i === 4) {
-      const level = await choose(LEVELS, { x: 62, y: 40, at: soundLevel() });
-      if (level >= 0) { setSound(level); sfx('confirm'); }
-    } else if (rows[i]?.[0] === 'Effects') {
-      const level = await choose(effects.levels, { x: 62, y: 40, at: effects.level });
-      if (level >= 0) {
-        effects.setLevel(level);
-        try { localStorage.setItem(FX_KEY, String(level)); } catch { /* remembered for this visit only */ }
-      }
-    } else return;
+    else if (i === 4) await settings(40, 30);
+    else return;
   }
 }
 
 // Battle ----------------------------------------------------------------------------------------
-const xpPart = mon => (mon.xp - xpFor(mon.level)) / (xpFor(mon.level + 1) - xpFor(mon.level));
+const xpPart = mon => (mon.xp - xpFor(mon.level, mon.line)) / (xpFor(mon.level + 1, mon.line) - xpFor(mon.level, mon.line));
 const sideOf = mon => ({ ...newSide(mon), hp: mon.hp, xp: xpPart(mon), dx: 0, drop: 0, white: false, hide: true });
 const nameOf = side => (side === B.me ? '' : B.trainer ? 'Foe ' : 'Wild ') + monName(side.mon);
 
@@ -993,7 +1012,7 @@ async function learn(mon, id) {
 }
 
 async function gainXp(total) {
-  const give = (mon, n) => { mon.xp = Math.min(mon.xp + n, xpFor(MAX_LEVEL)); };
+  const give = (mon, n) => { mon.xp = Math.min(mon.xp + n, xpFor(MAX_LEVEL, mon.line)); };
   const me = B.me.mon, others = S.party.filter(m => alive(m) && m !== me), half = Math.floor(total / 2);
   give(me, total);
   await tell(`${monName(me)} gained ${total} XP!`);
@@ -1211,16 +1230,78 @@ async function evolution(mon) {
 
 // Title and start -------------------------------------------------------------------------------
 // Resolves to the game state to play.
+// The title: two fully evolved Runekin trade blows at dusk, one pair after another, while the menu waits on the right.
+// [your Runekin, its stage, the foe, its stage]: pairs whose back and front views read best
+const TITLE_FIGHTS = [['storm', 3, 'fire', 3], ['fire', 2, 'water', 3], ['gecko', 3, 'leaf', 3], ['storm', 2, 'gecko', 3]];
+const TYPE_GLOW = { fire: ['#ff8a30', '#ffe070'], water: ['#4aa8f0', '#d0f0ff'], leaf: ['#5cc040', '#d8f890'], storm: ['#f8d838', '#ffffff'], stone: ['#b8946a', '#eadcbc'] };
+const FIGHT = 480; // frames per pair
+let sparks = [];
+function burst(x, y, line, n, speed) {
+  const [a, b] = TYPE_GLOW[LINES[line].type];
+  for (let i = 0; i < n; i++) { const r = Math.random() * Math.PI * 2, v = speed * (.3 + Math.random()); sparks.push({ x, y, vx: Math.cos(r) * v, vy: Math.sin(r) * v - .4, life: 30 + Math.random() * 30, c: i % 3 ? a : b, big: i % 4 === 0 }); }
+}
+let titleFrame = 0; // read by the screenshot check
+function drawTitle(t, logo) {
+  titleFrame = t;
+  const f = t % FIGHT, [mine, myStage, theirs, foeStage] = TITLE_FIGHTS[Math.floor(t / FIGHT) % TITLE_FIGHTS.length], still = calm.matches;
+  const foeImg = monSprite(theirs, foeStage), myImg = monSprite(mine, myStage, true);
+  const scene = scenes.route ??= battleScene('route');
+  ctx.drawImage(scene, 0, 0); ctx.drawImage(scene, 0, 72, 240, 40, 0, 112, 240, 40);
+  const dusk = ctx.createLinearGradient(0, 0, 0, 160); // grade the field into a fiery dusk, so the fighters pop
+  dusk.addColorStop(0, '#f0a070'); dusk.addColorStop(.35, '#c07888'); dusk.addColorStop(1, '#504070');
+  ctx.globalCompositeOperation = 'multiply'; ctx.fillStyle = dusk; ctx.fillRect(0, 0, 240, 160); ctx.globalCompositeOperation = 'source-over';
+  ctx.fillStyle = 'rgba(255,214,140,.07)'; // slow light rays behind the foe
+  for (let i = 0; i < 10; i++) {
+    const a = i / 10 * Math.PI * 2 + t / 400;
+    ctx.beginPath(); ctx.moveTo(118, 58); ctx.lineTo(118 + Math.cos(a) * 220, 58 + Math.sin(a) * 220); ctx.lineTo(118 + Math.cos(a + .16) * 220, 58 + Math.sin(a + .16) * 220); ctx.fill();
+  }
+  const bob = k => Math.round(Math.sin(t / 24 + k) * 2);
+  const myLunge = f >= 130 && f < 156 ? Math.sin((f - 130) / 26 * Math.PI) : 0, foeLunge = f >= 290 && f < 312 ? Math.sin((f - 290) / 22 * Math.PI) : 0;
+  const hitFoe = f >= 143 && f < 165, hitMe = f >= 330 && f < 352, jolt = hit => hit && !still ? (t % 4 < 2 ? 3 : -3) : 0;
+  if (f === 143) burst(118, 56, mine, 34, 2.4);
+  if (f === 330) burst(46, 112, theirs, 34, 2.4);
+  if (t % 5 === 0) { burst(118 + (Math.random() - .5) * 60, 100, theirs, 1, .3); burst(40 + (Math.random() - .5) * 60, 150, mine, 1, .3); }
+  ctx.fillStyle = 'rgba(16,12,32,.35)';
+  for (let k = -5; k <= 5; k++) { const half = Math.round(36 * Math.sqrt(1 - (k / 5.5) ** 2)); ctx.fillRect(118 - half, 103 + k, half * 2, 1); }
+  ctx.drawImage(hitFoe && t % 6 < 3 ? silhouette(foeImg, '#ffffff') : foeImg, 70 + jolt(hitFoe) - Math.round(foeLunge * 16), 10 + bob(0) + Math.round(foeLunge * 6));
+  ctx.drawImage(hitMe && t % 6 < 3 ? silhouette(myImg, '#ffffff') : myImg, -8 + jolt(hitMe) + Math.round(myLunge * 22), 70 + bob(2) - Math.round(myLunge * 12));
+  if (f >= 300 && f < 330) { // the foe's blast flies at us, with a trail
+    const [a, b] = TYPE_GLOW[LINES[theirs].type];
+    for (let k = 0; k < 6; k++) {
+      const p = Math.max(0, (f - 300 - k * 2) / 30), x = 104 - p * 60, y = 60 + p * 52 + Math.sin(p * 9) * 4, r = 14 - k * 2;
+      if (!k) { ctx.fillStyle = a; ctx.globalAlpha = .35; ctx.beginPath(); ctx.arc(x, y, 13, 0, 7); ctx.fill(); ctx.globalAlpha = 1; }
+      ctx.fillStyle = k ? a : b; ctx.globalAlpha = 1 - k / 7; ctx.fillRect(Math.round(x - r / 2), Math.round(y - r / 2), r, r);
+    }
+    ctx.globalAlpha = 1;
+  }
+  sparks = sparks.filter(s => (s.life -= 1) > 0).slice(-160);
+  for (const s of sparks) { s.x += s.vx; s.y += s.vy; s.vx *= .96; s.vy = s.vy * .96 - .02; ctx.globalAlpha = Math.min(1, s.life / 20); ctx.fillStyle = s.c; ctx.fillRect(Math.round(s.x), Math.round(s.y), s.big ? 2 : 1, s.big ? 2 : 1); }
+  ctx.globalAlpha = 1;
+  if ((hitFoe || hitMe) && !still && (f === 143 || f === 330)) { ctx.fillStyle = 'rgba(255,255,255,.5)'; ctx.fillRect(0, 0, 240, 160); }
+  const g = ctx.createRadialGradient(80, 80, 40, 80, 80, 170); // a dark edge pulls the eye to the fight
+  g.addColorStop(0, 'rgba(10,8,24,0)'); g.addColorStop(1, 'rgba(10,8,24,.6)');
+  ctx.fillStyle = g; ctx.fillRect(0, 0, 240, 160);
+  const fadeIn = f < 18 ? 1 - f / 18 : f > FIGHT - 18 ? (f - FIGHT + 18) / 18 : 0;
+  if (fadeIn) { ctx.fillStyle = `rgba(255,250,236,${fadeIn.toFixed(2)})`; ctx.fillRect(0, 0, 240, 160); }
+  // the menu column
+  const col = ctx.createLinearGradient(150, 0, 240, 0);
+  col.addColorStop(0, 'rgba(20,18,40,0)'); col.addColorStop(.25, 'rgba(20,18,40,.82)'); col.addColorStop(1, 'rgba(14,12,30,.92)');
+  ctx.fillStyle = col; ctx.fillRect(150, 0, 90, 160);
+  ctx.fillStyle = '#d0a050'; ctx.fillRect(160, 0, 1, 160); ctx.fillStyle = '#6c4c2c'; ctx.fillRect(161, 0, 1, 160);
+  // the logo, with a shine that sweeps across now and then
+  ctx.drawImage(logo, 8, 6, logo.width * 2, logo.height * 2);
+  const band = (t % 300) * 1.4 - 30;
+  if (band < logo.width * 2 + 20) { ctx.save(); ctx.beginPath(); ctx.rect(8 + band, 6, 6, logo.height * 2); ctx.clip(); ctx.drawImage(silhouette(logo, '#fffbe8'), 8, 6, logo.width * 2, logo.height * 2); ctx.restore(); }
+  drawText(ctx, 'Runekin of Darksasia', 10, 26, '#f4e4c0', '#3a2448');
+  drawText(ctx, 'Z: choose', 172, 146, '#a89cc0', '#14122a');
+}
 async function title() {
-  const logo = makeCanvas(textWidth('WILDRUNE') + 1, 9);
-  drawText(logo.getContext('2d'), 'WILDRUNE', 0, 0, '#f8d860', '#a03820');
+  const logo = makeCanvas(textWidth('WILDRUNE') + 2, 10), lg = logo.getContext('2d');
+  drawText(lg, 'WILDRUNE', 1, 1, '#3a1830', '#3a1830');
+  drawText(lg, 'WILDRUNE', 0, 0, '#f8d860', '#c04828');
   musicScene = 'title';
-  view = () => {
-    drawBattleBack(ctx, 'town');
-    ctx.fillStyle = '#203048'; ctx.fillRect(0, 112, 240, 48);
-    ctx.drawImage(logo, 120 - logo.width * 2, 8, logo.width * 4, 36);
-    Object.keys(LINES).forEach((l, i, all) => ctx.drawImage(monSprite(l, 0), Math.round(i * 144 / (all.length - 1)) - 8, 21));
-  };
+  const t0 = tick;
+  view = () => drawTitle(tick - t0, logo);
   for (let warned = false; ;) {
     const text = stored(SAVE_KEY);
     let save = null;
@@ -1228,9 +1309,10 @@ async function title() {
       if (!warned) await say(`The save in this browser cannot be used. ${e.message} It was left as it is.`);
       warned = true;
     }
-    const options = [...(save ? [['Continue', save.name]] : []), 'New game', 'Load save file'];
-    const choice = options[await choose(options, { x: 54, y: 114, w: 132, back: false })];
-    if (Array.isArray(choice)) return save;
+    const options = [...(save ? ['Continue'] : []), 'New game', 'Load file', 'Settings'];
+    const choice = options[await choose(options, { x: 166, y: 48, w: 70, back: false, info: save ? () => { drawWindow(ctx, 166, 108, 70, 26); drawText(ctx, save.name, 172, 113); drawText(ctx, `${save.party.length} Runekin`, 172, 122, '#6c6478'); } : undefined })];
+    if (choice === 'Continue') return save;
+    if (choice === 'Settings') { await settings(128, 40); continue; }
     if (choice === 'New game') {
       if (text === null || await ask('Start a new game? Your old save is kept until you save over it.') === 0) return newGame();
     } else {

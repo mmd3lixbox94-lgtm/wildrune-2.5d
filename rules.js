@@ -1,24 +1,27 @@
 // Battle and growth rules. No drawing or input here, so test.js can run it in Node.
 const MAX_LEVEL = 50;
-const YIELD = [50, 80, 120, 170];
-const xpFor = level => Math.floor(.6 * level ** 3);
+const YIELD = [64, 142, 220, 270]; // XP a beaten Runekin gives, by its stage
+// Total XP to reach a level. Starters grow "medium slow", the rest "medium fast" (level cubed).
+const xpFor = (level, line) => LINES[line]?.slow ? Math.floor(1.25 * level ** 3) : line in COUNTER ? Math.max(0, Math.floor(1.2 * level ** 3 - 15 * level ** 2 + 100 * level - 140)) : level ** 3;
+const oldXpFor = level => Math.floor(.6 * level ** 3); // the curve before growth groups, so older saves still load
 const pick = (list, rng = Math.random) => list[Math.floor(rng() * list.length)];
-const stageAt = level => EVOLVE_AT.filter(l => level >= l).length;
+const stageAt = (level, line) => Math.min(EVOLVE_AT.filter(l => level >= l).length, LINES[line].names.length - 1);
 const monName = mon => LINES[mon.line].names[mon.stage];
 const monType = mon => LINES[mon.line].type;
 const newMove = id => ({ id, pp: MOVES[id].pp });
 
 function stat(mon, key) {
   const base = LINES[mon.line].base[mon.stage][['hp', 'atk', 'def', 'spd'].indexOf(key)];
-  const raw = Math.floor(base * 2 * mon.level / 100);
+  const raw = Math.floor((base * 2 + mon.iv[['hp', 'atk', 'def', 'spd'].indexOf(key)]) * mon.level / 100);
   if (key === 'hp') return raw + mon.level + 10;
   const [up, down] = NATURES[mon.nature];
   return Math.floor((raw + 5) * (key === up ? 1.1 : key === down ? .9 : 1));
 }
 
+const newIvs = (rng = Math.random) => Array.from({ length: 4 }, () => Math.floor(rng() * 32));
 function makeMon(line, level, rng = Math.random) {
   const moves = LINES[line].learn.filter(([l]) => l <= level).slice(-4).map(([, id]) => newMove(id));
-  const mon = { line, level, stage: stageAt(level), xp: xpFor(level), nature: pick(Object.keys(NATURES), rng), moves };
+  const mon = { line, level, stage: stageAt(level, line), xp: xpFor(level, line), nature: pick(Object.keys(NATURES), rng), moves, iv: newIvs(rng) };
   mon.hp = stat(mon, 'hp');
   return mon;
 }
@@ -37,13 +40,13 @@ function keepDamage(mon, change) {
 
 // Raises one level if there is enough XP; returns the moves learned at it, or null.
 function levelUp(mon) {
-  if (mon.level >= MAX_LEVEL || mon.xp < xpFor(mon.level + 1)) return null;
+  if (mon.level >= MAX_LEVEL || mon.xp < xpFor(mon.level + 1, mon.line)) return null;
   keepDamage(mon, () => mon.level++);
   return LINES[mon.line].learn.filter(([l]) => l === mon.level).map(([, id]) => id);
 }
-const canEvolve = mon => mon.stage < stageAt(mon.level);
+const canEvolve = mon => mon.stage < stageAt(mon.level, mon.line);
 const evolve = mon => keepDamage(mon, () => mon.stage++);
-const xpYield = (mon, trainer) => Math.floor(YIELD[mon.stage] * mon.level / 5 * (trainer ? 1.5 : 1));
+const xpYield = (mon, trainer) => Math.floor((LINES[mon.line].yield ?? YIELD[mon.stage]) * mon.level / 7 * (trainer ? 1.5 : 1));
 
 // A side is a monster in battle plus its temporary stat stages.
 const newSide = mon => ({ mon, atk: 0, def: 0 });

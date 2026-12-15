@@ -115,6 +115,9 @@ const CRIES = {
   leaf:  { wave: 'triangle', hz: 330, bend: [1, .8, 1.15, .7], secs: .42, pulses: 1, am: 24, noise: [5200, .8] },  // creaky rustle
   storm: { wave: 'square', hz: 1150, bend: [.8, 1.8, 1.2], secs: .09, pulses: 3, vib: [70, .12] },                 // electric chirp
   beetle: { wave: 'square', hz: 260, bend: [1, .9, 1.1, .85], secs: .3, pulses: 2, am: 38, noise: [3200, .6] },    // clicking buzz
+  newt:  { wave: 'sine', hz: 380, bend: [1, .8, 1.2, .9], secs: .38, pulses: 2, vib: [9, .1] },                     // gulping croak
+  owl:   { wave: 'triangle', hz: 700, bend: [1.2, .9, 1, .8], secs: .3, pulses: 2, vib: [6, .04], noise: [4200, .4] }, // hooting chirp
+  ignarok: { wave: 'sawtooth', hz: 90, bend: [1, 1.6, 1.2, .6], secs: .9, pulses: 1, vib: [7, .08], am: 23, noise: [700, 2.2] }, // a deep roar
   gecko: { wave: 'triangle', hz: 900, bend: [1, 1.4, 1.1, 1.6], secs: .14, pulses: 3, vib: [22, .08] },             // crystal chirp
   stone: { wave: 'sawtooth', hz: 120, bend: [1, 1.25, .75], secs: .55, pulses: 1, vib: [9, .05], am: 19, noise: [300, 1.8] }, // gravelly rumble
 };

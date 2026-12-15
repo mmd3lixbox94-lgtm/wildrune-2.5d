@@ -11,6 +11,10 @@ vm.runInThisContext(`(assert) => {
 
   // Round trips: a fresh game, a game in progress, a full team and storage, and an evolution still waiting
   for (const s of [fresh(), { ...good(), name: 'A b~!' }, good()]) assert.deepStrictEqual(read(s), s);
+  // A save from before IVs and growth groups: the Runekin gets IVs and its XP is fitted to the new curve
+  const old = good(); delete old.party[0].iv; old.party[0].hp = 1; old.party[0].xp = oldXpFor(13) - 1;
+  const fit = read(old).party[0];
+  assert(fit.iv.length === 4 && fit.iv.every(v => v >= 0 && v <= 31) && fit.xp === xpFor(13, 'fire') - 1 && fit.hp <= stat(fit, 'hp'));
   const full = good();
   full.party = Array.from({ length: 6 }, () => makeMon('water', 49)); full.box = Array.from({ length: MAX_BOX }, () => makeMon('water', 49));
   assert.deepStrictEqual(read(full), full);
@@ -47,7 +51,7 @@ vm.runInThisContext(`(assert) => {
   set('party.0.line', undefined, 'ghost', '__proto__', 'hasOwnProperty', ['fire']);
   set('party.0.nature', undefined, 'Grumpy', '__proto__');
   set('party.0.level', ...counts, 0, 51); set('party.0.stage', undefined, null, -1, '1', 3, 4);
-  set('party.0.hp', ...counts, 500); set('party.0.xp', ...counts, 0, xpFor(13));
+  set('party.0.hp', ...counts, 500); set('party.0.xp', ...counts, 0, Math.max(xpFor(13, 'fire'), oldXpFor(13)));
   set('party.0.moves', undefined, null, {}, [], [null], ['bump', 'bump'].map(newMove), ['bump', 'dash', 'jet', 'dart', 'hone'].map(newMove));
   set('party.0.moves.0.id', undefined, 'splat', '__proto__', 'valueOf'); set('party.0.moves.0.pp', ...counts, 99);
   bad('all fainted', s => s.party.forEach(m => { m.hp = 0; }));

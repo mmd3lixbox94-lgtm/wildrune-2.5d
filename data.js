@@ -34,6 +34,7 @@ const MOVES = {
   pebble:  { name: 'Pebble Toss', type: 'stone', power: 45, acc: 95, pp: 25 },
   crush:   { name: 'Rock Crush', type: 'stone', power: 65, acc: 95, pp: 15 },
   quake:   { name: 'Quake Fist', type: 'stone', power: 95, acc: 85, pp: 5 },
+  skyfire: { name: 'Skyfall Blaze', type: 'fire', power: 120, acc: 90, pp: 5 }, // Ignarok's own move
 };
 
 const ABILITIES = {
@@ -42,7 +43,8 @@ const ABILITIES = {
   hide:  { name: 'Thick Hide', info: 'Softens super-effective hits.' },
 };
 
-// Each line has 4 stages. base = [hp, atk, def, spd] per stage; learn = [level, move].
+// A line has 4 stages, or 1 for a legendary. base = [hp, atk, def, spd] per stage; learn = [level, move].
+// slow: grows on the slow XP curve; yield: XP it gives when beaten, in place of the stage default.
 const EVOLVE_AT = [7, 12, 18];
 const LINES = {
   fire: { type: 'fire', ability: 'stand', catch: .5,
@@ -75,6 +77,21 @@ const LINES = {
     names: ['Glintlet', 'Prismeko', 'Shardscale', 'Geodrakon'],
     base: [[40, 50, 42, 60], [52, 64, 52, 76], [66, 80, 64, 96], [84, 102, 80, 118]],
     learn: [[1, 'bump'], [1, 'glower'], [5, 'pebble'], [9, 'dash'], [12, 'crush'], [15, 'hone'], [18, 'quake']] },
+  // swamp newt of Mistmarsh: sturdy and patient, heals itself
+  newt: { type: 'water', ability: 'hide', catch: .55,
+    names: ['Splashet', 'Lilyfin', 'Reedlance', 'Leviamire'],
+    base: [[50, 44, 50, 42], [64, 56, 64, 52], [82, 74, 80, 64], [104, 94, 100, 78]],
+    learn: [[1, 'bump'], [1, 'brace'], [4, 'jet'], [9, 'mend'], [12, 'riptide'], [15, 'glower'], [18, 'abyss']] },
+  // storm owl of Skyreach: fast and sharp-eyed
+  owl: { type: 'storm', ability: 'wing', catch: .55,
+    names: ['Puffowl', 'Nimbowl', 'Voltalon', 'Stormonarch'],
+    base: [[42, 48, 40, 58], [54, 62, 50, 74], [68, 80, 62, 94], [86, 104, 78, 116]],
+    learn: [[1, 'bump'], [1, 'glower'], [5, 'peck'], [9, 'dash'], [12, 'gale'], [15, 'hone'], [18, 'tempest']] },
+  // the legend from the sky: sealed under Cinderpeak
+  ignarok: { type: 'fire', ability: 'stand', catch: .08, slow: true, yield: 340,
+    names: ['Ignarok'],
+    base: [[115, 130, 100, 105]],
+    learn: [[1, 'cinder'], [1, 'glower'], [1, 'flame'], [30, 'hone'], [35, 'inferno'], [40, 'skyfire']] },
 };
 
 const NATURES = {

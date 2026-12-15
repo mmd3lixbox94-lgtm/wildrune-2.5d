@@ -4,7 +4,7 @@ for (const f of ['data.js', 'rules.js']) vm.runInThisContext(fs.readFileSync(pat
 vm.runInThisContext(`(assert) => {
   // Content: every reference resolves
   for (const l of Object.values(LINES)) {
-    assert(l.names.length === 4 && l.base.length === 4 && ABILITIES[l.ability] && CHART[l.type]);
+    assert([1, 4].includes(l.names.length) && l.base.length === l.names.length && ABILITIES[l.ability] && CHART[l.type]);
     for (const [, id] of l.learn) assert(MOVES[id], id);
   }
   // Maps: rectangular, and every warp, sign and person can be reached on foot from where you arrive
@@ -24,7 +24,7 @@ vm.runInThisContext(`(assert) => {
     }
   }
   // Growth: one monster levels from 5 to 18, evolves three times and keeps the damage it has taken
-  const mon = makeMon('fire', 5); mon.hp -= 3; mon.xp = xpFor(18);
+  const mon = makeMon('fire', 5); mon.hp -= 3; mon.xp = xpFor(18, 'fire');
   let learned = [], evolved = 0;
   for (let ids; (ids = levelUp(mon)); ) learned.push(...ids);
   while (canEvolve(mon)) { evolve(mon); evolved++; }
@@ -38,6 +38,7 @@ vm.runInThisContext(`(assert) => {
   // Out of PP falls back to Flail
   f.mon.moves.forEach(m => m.pp = 0); assert.strictEqual(chooseMove(f, wa, true), 'flail');
   // Catching gets easier as HP drops and stays a probability
+  const ig = makeMon('ignarok', 40); assert(ig.stage === 0 && !canEvolve(ig) && xpFor(40, 'ignarok') === 80000); // a legendary never evolves
   for (const line in LINES) { const m = makeMon(line, 4), full = catchChance(m); m.hp = 1; assert(full > 0 && catchChance(m) > full && catchChance(m) < 1); }
   // Every matchup finishes, and each starter wins a fair share against the first wild monsters
   for (const a of ['fire', 'water', 'leaf']) { let wins = 0;
